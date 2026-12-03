@@ -1,0 +1,12 @@
+node_modules
+.next
+test-results
+playwright-report
+tests
+*.log
+*.err
+*.txt
+*.tmp
+tsconfig.tsbuildinfo
+playwright.config.ts
+vitest.config.mts

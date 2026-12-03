@@ -1,0 +1,14 @@
+export {
+  PWA_APPLE_TOUCH_ICON,
+  PWA_BACKGROUND_COLOR,
+  PWA_DESCRIPTION,
+  PWA_FAVICON,
+  PWA_ICON_192,
+  PWA_ICON_512,
+  PWA_ICON_MASKABLE,
+  PWA_ICONS,
+  PWA_MANIFEST_PATH,
+  PWA_THEME_COLOR,
+  type PwaIcon,
+} from './config';
+export { registerServiceWorker, SERVICE_WORKER_SCOPE, SERVICE_WORKER_URL } from './register';

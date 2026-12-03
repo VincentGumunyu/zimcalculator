@@ -1,0 +1,264 @@
+{
+  "schemaVersion": 1,
+  "country": "Zimbabwe",
+  "updatedAt": "2026-12-03",
+  "organisations": [
+    {
+      "id": "musasa",
+      "name": "Musasa Project",
+      "description": "24/7 confidential counselling, emergency shelter, and legal support for women and girls affected by gender-based violence.",
+      "services": ["24/7 Helpline", "Counselling", "Shelter", "Legal support"],
+      "contacts": [
+        {
+          "id": "musasa-econet",
+          "channel": "phone",
+          "label": "24/7 Toll-Free (Econet)",
+          "value": "08080074",
+          "note": "Free on Econet",
+          "verified": true,
+          "withdrawn": false,
+          "expiresAt": "2027-06-03"
+        },
+        {
+          "id": "musasa-netone",
+          "channel": "phone",
+          "label": "24/7 Toll-Free (NetOne)",
+          "value": "08010074",
+          "note": "Free on NetOne",
+          "verified": true,
+          "withdrawn": false,
+          "expiresAt": "2027-06-03"
+        },
+        {
+          "id": "musasa-telecel",
+          "channel": "phone",
+          "label": "24/7 Helpline (Telecel)",
+          "value": "0731080074",
+          "note": "Telecel network",
+          "verified": true,
+          "withdrawn": false,
+          "expiresAt": "2027-06-03"
+        },
+        {
+          "id": "musasa-landline",
+          "channel": "phone",
+          "label": "Harare Office Landline",
+          "value": "+263 242 706284",
+          "note": "Head office",
+          "verified": true,
+          "withdrawn": false,
+          "expiresAt": "2027-06-03"
+        }
+      ],
+      "physicalAddress": "64 Selous Avenue (Cnr 7th Street), Harare, Zimbabwe",
+      "websiteUrl": "https://musasa.co.zw",
+      "verificationStatus": "verified",
+      "sourceReference": "Official Musasa website (musasa.co.zw)",
+      "lastVerifiedAt": "2026-12-03",
+      "expiresAt": "2027-06-03",
+      "withdrawn": false,
+      "verificationHistory": [
+        {
+          "date": "2026-12-03",
+          "status": "verified",
+          "source": "https://musasa.co.zw",
+          "notes": "Verified 24/7 toll-free helplines, Harare landline, and head office address on official Musasa website."
+        }
+      ]
+    },
+    {
+      "id": "childline",
+      "name": "Childline Zimbabwe",
+      "description": "Free, confidential 24/7 counselling and child protection helpline for children and young people across Zimbabwe.",
+      "services": ["24/7 Helpline", "Child protection", "Counselling"],
+      "contacts": [
+        {
+          "id": "childline-116",
+          "channel": "phone",
+          "label": "24/7 Toll-Free Helpline",
+          "value": "116",
+          "note": "Free from all Zimbabwe networks",
+          "verified": true,
+          "withdrawn": false,
+          "expiresAt": "2027-06-03"
+        },
+        {
+          "id": "childline-landline",
+          "channel": "phone",
+          "label": "Harare Head Office",
+          "value": "+263 242 252000",
+          "note": "Office landline",
+          "verified": true,
+          "withdrawn": false,
+          "expiresAt": "2027-06-03"
+        }
+      ],
+      "physicalAddress": "31 Frank Johnson Avenue, Eastlea, Harare, Zimbabwe",
+      "websiteUrl": "https://www.childline.org.zw",
+      "verificationStatus": "verified",
+      "sourceReference": "Official Childline Zimbabwe website (childline.org.zw)",
+      "lastVerifiedAt": "2026-12-03",
+      "expiresAt": "2027-06-03",
+      "withdrawn": false,
+      "verificationHistory": [
+        {
+          "date": "2026-12-03",
+          "status": "verified",
+          "source": "https://www.childline.org.zw",
+          "notes": "Verified 116 toll-free helpline, Harare landline, and Eastlea head office address on official Childline Zimbabwe website."
+        }
+      ]
+    },
+    {
+      "id": "adult-rape-clinic",
+      "name": "Adult Rape Clinic (ARC)",
+      "description": "Free, confidential medical care (including post-assault care within 72 hours) and counselling for survivors of sexual assault.",
+      "services": ["Medical care", "Counselling", "Sexual assault support"],
+      "contacts": [
+        {
+          "id": "arc-tollfree",
+          "channel": "phone",
+          "label": "24-Hour Toll-Free (Econet)",
+          "value": "08080472",
+          "note": "Free on Econet",
+          "verified": true,
+          "withdrawn": false,
+          "expiresAt": "2027-06-03"
+        },
+        {
+          "id": "arc-mobile",
+          "channel": "phone",
+          "label": "Clinic Mobile Line",
+          "value": "+263 775 672 770",
+          "note": "Calls & WhatsApp",
+          "verified": true,
+          "withdrawn": false,
+          "expiresAt": "2027-06-03"
+        },
+        {
+          "id": "arc-landline",
+          "channel": "phone",
+          "label": "Clinic Landline",
+          "value": "+263 242 793572",
+          "note": "Harare clinic",
+          "verified": true,
+          "withdrawn": false,
+          "expiresAt": "2027-06-03"
+        }
+      ],
+      "physicalAddress": "Ward C9, Parirenyatwa Hospital, Mazowe Street, Harare, Zimbabwe",
+      "websiteUrl": "https://adultrapeclinic.org",
+      "verificationStatus": "verified",
+      "sourceReference": "Official Adult Rape Clinic website (adultrapeclinic.org)",
+      "lastVerifiedAt": "2026-12-03",
+      "expiresAt": "2027-06-03",
+      "withdrawn": false,
+      "verificationHistory": [
+        {
+          "date": "2026-12-03",
+          "status": "verified",
+          "source": "https://adultrapeclinic.org",
+          "notes": "Verified 24-hour Econet toll-free line, clinic mobile/landline contacts, and Parirenyatwa Hospital address on official website."
+        }
+      ]
+    },
+    {
+      "id": "zwla",
+      "name": "Zimbabwe Women Lawyers Association (ZWLA)",
+      "description": "Free legal advice, protection order assistance, and legal representation for women and children.",
+      "services": ["Legal aid", "Protection orders", "Family law"],
+      "contacts": [
+        {
+          "id": "zwla-tollfree",
+          "channel": "phone",
+          "label": "Toll-Free Legal Helpline",
+          "value": "08080131",
+          "note": "Free legal advice",
+          "verified": true,
+          "withdrawn": false,
+          "expiresAt": "2027-06-03"
+        },
+        {
+          "id": "zwla-harare",
+          "channel": "phone",
+          "label": "Harare Office Landline",
+          "value": "+263 242 708491",
+          "note": "Head office",
+          "verified": true,
+          "withdrawn": false,
+          "expiresAt": "2027-06-03"
+        }
+      ],
+      "physicalAddress": "17 Fife Avenue, Harare, Zimbabwe",
+      "websiteUrl": "https://www.zwla.co.zw",
+      "verificationStatus": "verified",
+      "sourceReference": "Official ZWLA website (zwla.co.zw)",
+      "lastVerifiedAt": "2026-12-03",
+      "expiresAt": "2027-06-03",
+      "withdrawn": false,
+      "verificationHistory": [
+        {
+          "date": "2026-12-03",
+          "status": "verified",
+          "source": "https://www.zwla.co.zw",
+          "notes": "Verified 08080131 toll-free legal helpline, Harare landline, and Fife Avenue address on official ZWLA website."
+        }
+      ]
+    },
+    {
+      "id": "police-vfu",
+      "name": "Zimbabwe Republic Police — Victim Friendly Unit",
+      "description": "Officers trained to assist survivors of sexual and domestic violence at local police stations. Direct VFU toll-free lines are still awaiting official ZRP confirmation.",
+      "services": ["Police reporting", "Statement taking", "District VFU desks"],
+      "contacts": [
+        {
+          "id": "zrp-pghq",
+          "channel": "phone",
+          "label": "ZRP General HQ / Complaints Desk",
+          "value": "+263 242 703631",
+          "note": "Headquarters line (not an emergency short code)",
+          "verified": true,
+          "withdrawn": false,
+          "expiresAt": "2027-06-03"
+        }
+      ],
+      "physicalAddress": "Police General Headquarters, Corner 7th Street and J. Chinamano Avenue, Harare, Zimbabwe",
+      "websiteUrl": "https://www.zrp.gov.zw",
+      "verificationStatus": "verified",
+      "sourceReference": "Official Zimbabwe Republic Police website (zrp.gov.zw)",
+      "lastVerifiedAt": "2026-12-03",
+      "expiresAt": "2027-06-03",
+      "withdrawn": false,
+      "verificationHistory": [
+        {
+          "date": "2026-12-03",
+          "status": "verified",
+          "source": "https://www.zrp.gov.zw",
+          "notes": "Verified PGHQ address, official website, and ZRP Complaints Desk landline directly on zrp.gov.zw. Network-specific VFU toll-free numbers and emergency short codes remain pending direct ZRP confirmation and are withheld."
+        }
+      ]
+    },
+    {
+      "id": "national-gbv-call-centre",
+      "name": "National GBV Call Centre (Ministry of Women Affairs)",
+      "description": "National gender-based violence information and referral service. Direct telephone numbers are withheld until confirmed from an official Ministry or UN Zimbabwe source.",
+      "services": ["GBV referrals", "Support information"],
+      "contacts": [],
+      "physicalAddress": null,
+      "websiteUrl": null,
+      "verificationStatus": "pending_verification",
+      "sourceReference": null,
+      "lastVerifiedAt": null,
+      "expiresAt": null,
+      "withdrawn": false,
+      "verificationHistory": [
+        {
+          "date": "2026-12-03",
+          "status": "pending_verification",
+          "source": "Pending primary official confirmation",
+          "notes": "Short code appeared only in secondary listings; withheld pending direct confirmation from the Ministry of Women Affairs or UNFPA Zimbabwe."
+        }
+      ]
+    }
+  ]
+}

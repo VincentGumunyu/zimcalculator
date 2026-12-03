@@ -1,0 +1,203 @@
+@import 'tailwindcss';
+
+/* ---------------------------------------------------------------------------
+   Design tokens
+   ---------------------------------------------------------------------------
+   Semantic tokens rather than raw palette values, so the light and dark themes
+   stay consistent and the safety screens can be re-themed without touching
+   component markup.
+
+   The palette is deliberately calm: a warm off-white page, white cards that sit
+   on it, deep plum for identity and primary action, and a clay accent for the
+   quieter highlights. Red is spent on one thing only — the SOS action — so that
+   the colour a person in danger has to find is never diluted by decoration.
+
+   Roles, rather than hues:
+     base      the page behind everything
+     surface   cards and sheets that lift off the page
+     primary   headers, primary buttons, active and selected states
+     accent    subtle highlights: secondary controls, chips, keypad operators
+     danger    the emergency action, and only that
+     success   the confirmation that something completed
+   --------------------------------------------------------------------------- */
+
+:root {
+  --app-base: #f9f6f0;
+  --app-surface: #ffffff;
+  --app-surface-muted: #f1ebe1;
+  --app-text: #1e1e24;
+  --app-secondary: #6b6b76;
+  --app-border: #e5dccd;
+
+  --app-primary: #4a2c5a;
+  --app-primary-strong: #381f45;
+  --app-primary-soft: #f0e9f3;
+  --app-primary-on: #ffffff;
+
+  --app-accent: #c07c68;
+  --app-accent-strong: #8d4a37;
+  --app-accent-soft: #f8e9e3;
+  --app-accent-on: #ffffff;
+
+  --app-danger: #d32f2f;
+  --app-danger-strong: #b02323;
+  --app-danger-soft: #fbe6e5;
+  --app-danger-on: #ffffff;
+
+  --app-success: #2f7d57;
+  --app-success-soft: #e2f0e7;
+  --app-success-on: #ffffff;
+
+  /* Layered flat: soft shadows tinted with the plum, so lifted surfaces look
+     like part of the palette rather than a grey sticker on top of it. */
+  --app-shadow-card: 0 1px 2px 0 rgb(74 44 90 / 0.06), 0 10px 24px -16px rgb(74 44 90 / 0.35);
+  --app-shadow-raised: 0 2px 6px 0 rgb(74 44 90 / 0.08), 0 24px 48px -24px rgb(74 44 90 / 0.45);
+  --app-shadow-header: 0 10px 22px -18px rgb(74 44 90 / 0.6);
+
+  /* Android and iOS browsers draw a translucent highlight over tapped
+     elements. It reads as a visual glitch on large calculator keys. */
+  -webkit-tap-highlight-color: transparent;
+}
+
+[data-theme='dark'] {
+  --app-base: #131017;
+  --app-surface: #1e1a24;
+  --app-surface-muted: #282231;
+  --app-text: #f4f1f3;
+  --app-secondary: #b2abb9;
+  --app-border: #362f40;
+
+  --app-primary: #b99ecb;
+  --app-primary-strong: #cfb9dd;
+  --app-primary-soft: #2c2338;
+  --app-primary-on: #1b1226;
+
+  --app-accent: #d79a86;
+  --app-accent-strong: #e8bba9;
+  --app-accent-soft: #33241f;
+  --app-accent-on: #2b1710;
+
+  --app-danger: #ef6b6b;
+  --app-danger-strong: #f59a9a;
+  --app-danger-soft: #3a1d1d;
+  --app-danger-on: #2a0d0d;
+
+  --app-success: #56c08a;
+  --app-success-soft: #14301f;
+  --app-success-on: #062e1a;
+
+  --app-shadow-card: 0 1px 2px 0 rgb(0 0 0 / 0.55), 0 10px 24px -16px rgb(0 0 0 / 0.75);
+  --app-shadow-raised: 0 2px 6px 0 rgb(0 0 0 / 0.6), 0 24px 48px -24px rgb(0 0 0 / 0.85);
+  --app-shadow-header: 0 10px 22px -18px rgb(0 0 0 / 0.9);
+
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-app-base: var(--app-base);
+  --color-app-surface: var(--app-surface);
+  --color-app-surface-muted: var(--app-surface-muted);
+  --color-app-text: var(--app-text);
+  --color-app-secondary: var(--app-secondary);
+  --color-app-border: var(--app-border);
+
+  --color-app-primary: var(--app-primary);
+  --color-app-primary-strong: var(--app-primary-strong);
+  --color-app-primary-soft: var(--app-primary-soft);
+  --color-app-primary-on: var(--app-primary-on);
+
+  --color-app-accent: var(--app-accent);
+  --color-app-accent-strong: var(--app-accent-strong);
+  --color-app-accent-soft: var(--app-accent-soft);
+  --color-app-accent-on: var(--app-accent-on);
+
+  --color-app-danger: var(--app-danger);
+  --color-app-danger-strong: var(--app-danger-strong);
+  --color-app-danger-soft: var(--app-danger-soft);
+  --color-app-danger-on: var(--app-danger-on);
+
+  --color-app-success: var(--app-success);
+  --color-app-success-soft: var(--app-success-soft);
+  --color-app-success-on: var(--app-success-on);
+
+  --shadow-app-card: var(--app-shadow-card);
+  --shadow-app-raised: var(--app-shadow-raised);
+  --shadow-app-header: var(--app-shadow-header);
+
+  /* A system font stack keeps the app fully offline: no webfont is fetched at
+     runtime or at build time. Roboto is first so Android looks native. */
+  --font-sans:
+    Roboto, 'Helvetica Neue', -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+  --font-mono: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@layer base {
+  html {
+    /* Prevent the page from bouncing behind the fixed keypad on Android. */
+    overscroll-behavior-y: none;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background-color: var(--app-base);
+    color: var(--app-text);
+    font-family: var(--font-sans);
+    min-height: 100dvh;
+  }
+
+  /* Interactive controls must not be dragged or double-tap-zoomed. */
+  button {
+    touch-action: manipulation;
+  }
+
+  /* A soft plum ring instead of the browser's hard default outline: it still
+     marks keyboard focus on every control, but reads as part of the palette
+     rather than a rectangle drawn on top of it. */
+  :focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--app-primary) 70%, transparent);
+    outline-offset: 2px;
+  }
+
+  /* Respect the operating system motion preference. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* Safe area padding for Android gesture navigation and iOS home indicator. */
+@utility pb-safe {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+@utility pt-safe {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+
+/* ---------------------------------------------------------------------------
+   Short screens
+   ---------------------------------------------------------------------------
+   On a small phone the scientific pad does not fit above the keypad without
+   pushing the display off the top of the screen, and the display is where the
+   answer is. The rules below give back the space only while that pad is open,
+   so the ordinary calculator keeps the proportions it was designed with.
+   --------------------------------------------------------------------------- */
+@media (max-height: 720px) {
+  [data-scientific='true'] .app-calculator-display {
+    padding-block: 0.5rem;
+  }
+
+  [data-scientific='true'] .app-calculator-display-body {
+    min-height: 2.75rem;
+  }
+
+  [data-scientific='true'] .app-calculator-key {
+    min-height: 3rem;
+  }
+}
