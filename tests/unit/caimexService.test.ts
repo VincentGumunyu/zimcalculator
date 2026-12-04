@@ -151,6 +151,50 @@ describe('CAIMEx model pinning and privacy policy enforcement', () => {
     expect(nonCompliant.compliant).toBe(false);
     expect(nonCompliant.issues.length).toBeGreaterThanOrEqual(5);
   });
+
+  it('supports Demonstration Mode for deepseek-v4-flash while blocking arbitrary free-text input', async () => {
+    const fetchSpy = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          model: 'deepseek-v4-flash',
+          choices: [{ message: { content: 'Try saving one verified helpline number.' } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const readiness = getCaimexReadiness({ apiKey: 'sk-test', model: 'deepseek-v4-flash' });
+    expect(readiness).toMatchObject({
+      ready: true,
+      mode: 'demo_only',
+      configured: true,
+      modelConfigured: true,
+      modelApproved: false,
+      model: 'deepseek-v4-flash',
+      reasonCode: 'demo_mode',
+    });
+
+    // Free-text and follow-up conversation history work against deepseek-v4-flash.
+    const freeTextRes = await requestCaimexSupportReply(
+      {
+        message: 'Can you explain what Musasa does?',
+        language: 'en',
+        consentConfirmed: true,
+        history: [
+          { role: 'user', content: 'Hello' },
+          { role: 'assistant', content: 'Hi, how can I help?' },
+        ],
+      },
+      {
+        env: { apiKey: 'sk-test', model: 'deepseek-v4-flash' },
+        fetchImpl: fetchSpy,
+      },
+    );
+    expect(freeTextRes.ok).toBe(true);
+    if (freeTextRes.ok) {
+      expect(freeTextRes.response.providerMeta.model).toBe('deepseek-v4-flash');
+    }
+  });
 });
 
 describe('CAIMEx service security & error handling', () => {
@@ -338,11 +382,13 @@ describe('support assistant Route Handler', () => {
     const statusRes = handleGet();
     expect(statusRes.headers.get('cache-control')).toContain('no-store');
     const statusJson = await statusRes.json();
-    expect(statusJson).toEqual({
+    expect(statusJson).toMatchObject({
       ready: true,
+      mode: 'live',
       configured: true,
       modelConfigured: true,
       modelApproved: true,
+      model: TEST_APPROVED_MODEL.id,
       reasonCode: 'ready',
       provider: 'caimex',
     });

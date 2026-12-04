@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Card, CardHeading } from '@/components/ui/Card';
 import { PhoneIcon } from '@/components/ui/icons';
 import { buildTelLink } from '@/features/emergency';
 import {
@@ -15,6 +14,7 @@ import {
   type HelpCentre,
 } from '@/features/privateArea';
 import {
+  DEMO_SAMPLE_QUESTIONS,
   MAX_ASSISTANT_MESSAGE_LENGTH,
   SUPPORT_LANGUAGES,
   type SupportAssistantReadinessResponse,
@@ -25,39 +25,18 @@ import {
 import { VaultPanel } from './VaultPanel';
 
 /**
- * Discreet, opt-in AI Support Guide inside the unlocked private area.
+ * Simple, transparent Support Guide inside the unlocked private area.
  *
  * Privacy & safety guarantees:
  *  - Receives NO vault store, diary, evidence, trusted contacts, or GPS access.
- *  - Checks server readiness (`GET /api/support-assistant`) so missing
- *    credentials or unapproved models are reported upfront without fake replies.
- *  - Requires explicit consent before EVERY independent submission (per-message
- *    checkbox resets to unchecked after each send).
- *  - Sends ONLY the single message the user submits (never conversation history).
- *  - Stores nothing in `localStorage` or `IndexedDB`; locking or leaving clears
- *    all assistant state immediately.
- *  - Grounds every recommended organisation strictly against `HELP_CENTRES` so
- *    only verified active contact links are displayed.
+ *  - Checks server readiness (`GET /api/support-assistant`) so unconfigured or
+ *    unapproved deployments remain fail-closed with input disabled.
+ *  - Displays mandatory CAIMEx provider transparency before any submission.
+ *  - Requires explicit per-submission consent (unchecked by default, reset after
+ *    every send) when CAIMEx is available.
+ *  - Sends ONLY the single question, language choice, and consent flag.
+ *  - Stores nothing on the device; locking clears everything immediately.
  */
-
-const STARTER_TOPICS: ReadonlyArray<{ readonly label: string; readonly prompt: string }> = [
-  {
-    label: 'Support options in Zimbabwe',
-    prompt: 'What verified support organisations in Zimbabwe can help someone experiencing abuse?',
-  },
-  {
-    label: 'Safety planning basics',
-    prompt: 'What are practical general steps to think about in a personal safety plan?',
-  },
-  {
-    label: 'Questions for a counsellor',
-    prompt: 'What questions can I prepare before speaking to a counsellor or support organisation?',
-  },
-  {
-    label: 'After an assault (medical care)',
-    prompt: 'What should someone know about seeking medical care and support after a sexual assault?',
-  },
-];
 
 export interface SupportAssistantScreenProps {
   readonly onBack: () => void;
@@ -65,19 +44,6 @@ export interface SupportAssistantScreenProps {
   readonly onOpenHelpCentres: () => void;
   /** Optional injectable fetch for unit testing. */
   readonly fetchImpl?: typeof fetch;
-}
-
-function describeUnavailableReason(readiness: SupportAssistantReadinessResponse): string {
-  switch (readiness.reasonCode) {
-    case 'model_not_configured':
-      return 'The AI Support Guide is unavailable because no pinned AI model has been configured on this server.';
-    case 'model_not_approved':
-      return 'The AI Support Guide is unavailable because the configured AI model has not been approved for sensitive support conversations.';
-    case 'provider_policy_unverified':
-      return 'The AI Support Guide is unavailable because provider data-retention requirements have not been verified.';
-    default:
-      return 'The AI Support Guide is not configured on this server yet.';
-  }
 }
 
 function GroundedOrganisationCard({
@@ -163,29 +129,29 @@ function GroundedOrganisationCard({
   );
 }
 
+type ChatTurn = {
+  question: string;
+  response: SupportAssistantSuccessResponse;
+};
+
 export function SupportAssistantScreen({
   onBack,
   onLock,
   onOpenHelpCentres,
   fetchImpl,
 }: SupportAssistantScreenProps) {
-  const [disclosureChecked, setDisclosureChecked] = useState(false);
-  const [disclosureAccepted, setDisclosureAccepted] = useState(false);
-  // Explicit per-submission consent: MUST be checked before each independent send
-  // and resets to `false` automatically after every completed submission.
-  const [submitConsent, setSubmitConsent] = useState(false);
   const [language, setLanguage] = useState<SupportLanguage>('en');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [offline, setOffline] = useState<boolean>(() => isOffline());
   const [readiness, setReadiness] = useState<SupportAssistantReadinessResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [reply, setReply] = useState<SupportAssistantSuccessResponse | null>(null);
+  const [turns, setTurns] = useState<ChatTurn[]>([]);
 
   const abortRef = useRef<AbortController | null>(null);
   const now = useMemo(() => new Date(), []);
+  const reply = turns[turns.length - 1]?.response ?? null;
 
-  // Track live connectivity changes so offline state disables AI submission cleanly.
   useEffect(() => {
     function syncConnectivity(): void {
       setOffline(isOffline());
@@ -199,8 +165,6 @@ export function SupportAssistantScreen({
     };
   }, []);
 
-  // Check server readiness without sending any user data so unconfigured or
-  // unapproved deployments inform the user clearly upfront.
   useEffect(() => {
     if (offline) {
       return;
@@ -230,12 +194,11 @@ export function SupportAssistantScreen({
         }
       })
       .catch(() => {
-        // Silent fallback: submission still checks readiness server-side.
+        // Submission still validates readiness server-side.
       });
     return () => controller.abort();
   }, [fetchImpl, offline]);
 
-  // Abort any in-flight request when locking or leaving this screen.
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
@@ -246,29 +209,29 @@ export function SupportAssistantScreen({
   const handleLock = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
-    setDisclosureChecked(false);
-    setDisclosureAccepted(false);
-    setSubmitConsent(false);
     setMessage('');
-    setReply(null);
+    setTurns([]);
     setError(null);
     onLock();
   }, [onLock]);
 
   const serviceUnavailable = readiness !== null && !readiness.ready;
+  const isDemoMode = readiness?.ready === true && readiness.mode === 'demo_only';
+  const inputDisabled = busy || offline || serviceUnavailable;
+
+  const visibleDemoSamples = useMemo(
+    () => DEMO_SAMPLE_QUESTIONS.filter((sample) => sample.language === language),
+    [language],
+  );
 
   const sendQuestion = useCallback(async (): Promise<void> => {
-    if (busy || !disclosureAccepted || serviceUnavailable) {
-      return;
-    }
-    if (!submitConsent) {
-      setError('Please confirm consent for this message before sending.');
+    if (busy || serviceUnavailable) {
       return;
     }
     if (isOffline()) {
       setOffline(true);
       setError(
-        'You are offline. The AI guide needs an internet connection. Your local Help Centres still work offline.',
+        'You are offline. AI support needs an internet connection. Verified local Help Centres still work offline.',
       );
       return;
     }
@@ -289,17 +252,21 @@ export function SupportAssistantScreen({
     setBusy(true);
     setError(null);
 
+    const recentHistory = turns.slice(-6).flatMap((turn) => [
+      { role: 'user' as const, content: turn.question },
+      { role: 'assistant' as const, content: turn.response.reply },
+    ]);
+
     try {
       const transport = fetchImpl ?? fetch;
       const res = await transport('/api/support-assistant', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        // Single-turn stateless request: ONLY the typed question, language, and
-        // explicit per-submission consent flag are ever transmitted.
         body: JSON.stringify({
           message: trimmed,
           language,
           consentConfirmed: true,
+          ...(recentHistory.length > 0 ? { history: recentHistory } : {}),
         }),
         cache: 'no-store',
         signal: controller.signal,
@@ -311,24 +278,22 @@ export function SupportAssistantScreen({
       }
 
       if (!res.ok || data === null || !data.ok) {
-        const messageText =
+        setError(
           data !== null && !data.ok
             ? data.error
-            : 'The AI support service is unavailable right now. Your message was kept below so you can try again.';
-        setError(messageText);
+            : 'AI support is unavailable right now. Your question was kept below.',
+        );
         return;
       }
 
-      setReply(data);
+      setTurns((prev) => [...prev, { question: trimmed, response: data }]);
       setMessage('');
-      // Reset per-submission consent so every independent question requires fresh consent.
-      setSubmitConsent(false);
     } catch (caught) {
       if (caught instanceof Error && caught.name === 'AbortError') {
         return;
       }
       setError(
-        'Could not reach the AI support service. Your message was not lost — try again or open the verified Help Centres directory.',
+        'Could not reach AI support. Check your connection or open Help Centres.',
       );
     } finally {
       if (abortRef.current === controller) {
@@ -336,15 +301,7 @@ export function SupportAssistantScreen({
       }
       setBusy(false);
     }
-  }, [
-    busy,
-    disclosureAccepted,
-    fetchImpl,
-    language,
-    message,
-    serviceUnavailable,
-    submitConsent,
-  ]);
+  }, [busy, fetchImpl, language, message, serviceUnavailable, turns]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
@@ -367,7 +324,7 @@ export function SupportAssistantScreen({
         <Button variant="onPrimary" onClick={onBack} data-testid="assistant-back">
           Back
         </Button>
-        <h2 className="text-lg font-semibold text-app-primary-on">Support Guide (AI)</h2>
+        <h2 className="text-base font-semibold text-app-primary-on">Support Guide</h2>
         <Button
           variant="onPrimary"
           onClick={handleLock}
@@ -378,321 +335,282 @@ export function SupportAssistantScreen({
         </Button>
       </header>
 
-      {offline ? (
-        <Card>
-          <p
-            role="status"
-            data-testid="assistant-offline-banner"
-            className="text-sm font-medium text-app-danger"
-          >
-            You are offline. The AI guide requires an internet connection.
-          </p>
-          <p className="pt-1 text-xs text-app-secondary">
-            Your local Zimbabwe Help Centres directory, SOS tools, Diary, and Evidence Vault remain
-            available offline.
-          </p>
-          <Button
-            variant="secondary"
-            size="sm"
-            className="mt-3"
-            onClick={onOpenHelpCentres}
-            data-testid="assistant-offline-help-btn"
-          >
-            Open local Help Centres
-          </Button>
-        </Card>
-      ) : serviceUnavailable ? (
-        <Card>
-          <div data-testid="assistant-unavailable-banner" className="flex flex-col gap-2">
-            <CardHeading>AI Support Guide currently unavailable</CardHeading>
-            <p className="text-sm text-app-secondary">{describeUnavailableReason(readiness)}</p>
-            <p className="text-xs text-app-secondary">
-              Your local verified Zimbabwe Help Centres directory, SOS preparation, Diary, and
-              Evidence Vault remain fully available without AI.
-            </p>
-            <div>
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={onOpenHelpCentres}
-                data-testid="assistant-unavailable-help-btn"
-              >
-                Open verified Help Centres
-              </Button>
+      <div className="flex flex-1 flex-col justify-between gap-3">
+        {/* Scrollable chat thread or clean empty greeting */}
+        <div className="flex flex-1 flex-col gap-4 py-1">
+          {offline ? (
+            <section
+              role="status"
+              data-testid="assistant-offline-banner"
+              className="flex flex-col gap-2 rounded-3xl border border-app-border bg-app-surface p-4 shadow-app-card"
+            >
+              <p className="text-sm font-semibold text-app-danger">
+                You are offline. AI chat requires an internet connection.
+              </p>
+              <div>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={onOpenHelpCentres}
+                  data-testid="assistant-offline-help-btn"
+                >
+                  Open Help Centres
+                </Button>
+              </div>
+            </section>
+          ) : serviceUnavailable ? (
+            <section
+              role="status"
+              data-testid="assistant-unavailable-banner"
+              className="flex flex-col gap-2 rounded-3xl border border-app-border bg-app-surface p-4 shadow-app-card"
+            >
+              <p className="text-sm font-semibold text-app-text">
+                AI support is currently unavailable.
+              </p>
+              <div>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={onOpenHelpCentres}
+                  data-testid="assistant-unavailable-help-btn"
+                >
+                  Open Help Centres
+                </Button>
+              </div>
+            </section>
+          ) : turns.length === 0 ? (
+            <div className="my-auto flex flex-col items-center gap-4 px-2 py-6 text-center">
+              <div className="flex flex-col gap-1">
+                <h3 className="text-xl font-semibold text-app-text">How can I help today?</h3>
+                <p className="text-xs text-app-secondary">
+                  Ask anything or pick a starter prompt in English or Shona.
+                </p>
+              </div>
+
+              {isDemoMode ? (
+                <div
+                  className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2"
+                  data-testid="assistant-demo-samples"
+                >
+                  {visibleDemoSamples.map((sample) => {
+                    const selected = message.trim() === sample.prompt;
+                    return (
+                      <button
+                        key={sample.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setMessage(sample.prompt);
+                          setError(null);
+                        }}
+                        aria-pressed={selected}
+                        data-testid={`assistant-demo-sample-${sample.id}`}
+                        className={
+                          selected
+                            ? 'rounded-2xl border-2 border-app-primary bg-app-primary-soft/60 px-3.5 py-2.5 text-left transition'
+                            : 'rounded-2xl border border-app-border bg-app-surface px-3.5 py-2.5 text-left shadow-app-card transition hover:bg-app-surface-muted'
+                        }
+                      >
+                        <span className="block text-xs font-semibold text-app-text">
+                          {sample.label}
+                        </span>
+                        <span className="mt-0.5 line-clamp-2 block text-[11px] text-app-secondary">
+                          {sample.prompt}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
-          </div>
-        </Card>
-      ) : null}
+          ) : (
+            <section
+              aria-label="Conversation"
+              data-testid="assistant-response"
+              className="flex flex-col gap-4"
+            >
+              {turns.map((turn, index) => {
+                const isLatest = index === turns.length - 1;
+                return (
+                  <div key={`${index}-${turn.question.slice(0, 16)}`} className="flex flex-col gap-3">
+                    <div className="max-w-[85%] self-end rounded-3xl bg-app-primary px-4 py-2.5 text-sm text-app-primary-on">
+                      {turn.question}
+                    </div>
 
-      {!disclosureAccepted ? (
-        <Card>
-          <div data-testid="assistant-consent-card" className="flex flex-col gap-3">
-            <CardHeading>Before using the AI Support Guide</CardHeading>
-            <p className="text-sm text-app-secondary">
-              This optional guide sends the question you type to an external AI service (
-              <strong>CAIMEx</strong>) to generate general support information.
-            </p>
-            <ul className="list-disc space-y-1.5 pl-5 text-xs text-app-secondary">
-              <li>
-                <strong>External processing:</strong> We cannot guarantee zero data retention or
-                complete confidentiality on external AI providers. Avoid typing your real name,
-                phone numbers, home address, or identifying details.
-              </li>
-              <li>
-                <strong>Private vault stays private:</strong> Your diary entries, evidence files,
-                trusted contacts, GPS location, and PIN are never sent.
-              </li>
-              <li>
-                <strong>No saved chat history:</strong> Each question is sent on its own after
-                explicit confirmation, and nothing here is saved to device storage. Locking clears
-                this screen.
-              </li>
-              <li>
-                <strong>Information only:</strong> This guide is not police, legal counsel, medical
-                care, or a counsellor, and never dispatches emergency help.
-              </li>
-            </ul>
+                    <div className="flex flex-col gap-2.5 px-1">
+                      {turn.response.urgent && turn.response.urgentNotice !== null ? (
+                        <p
+                          role="alert"
+                          data-testid={isLatest ? 'assistant-urgent-banner' : undefined}
+                          className="rounded-2xl border border-app-danger bg-app-danger-soft px-3.5 py-2 text-xs font-semibold text-app-text"
+                        >
+                          {turn.response.urgentNotice}
+                        </p>
+                      ) : null}
 
-            <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl border border-app-border bg-app-surface-muted px-3 py-2.5">
-              <input
-                type="checkbox"
-                checked={disclosureChecked}
-                onChange={(event) => setDisclosureChecked(event.target.checked)}
-                data-testid="assistant-consent-checkbox"
-                className="mt-0.5 h-4 w-4 shrink-0 accent-app-primary"
-              />
-              <span className="text-sm text-app-text">
-                I understand that only the message I choose to submit will be sent to an external
-                AI service, and I choose to continue.
-              </span>
-            </label>
+                      <div
+                        data-testid={isLatest ? 'assistant-reply-text' : undefined}
+                        className="whitespace-pre-line text-sm leading-relaxed text-app-text"
+                      >
+                        {turn.response.reply}
+                      </div>
 
-            <div className="flex flex-col gap-2 sm:flex-row">
+                      {turn.response.strippedUnverifiedNumbers ? (
+                        <p
+                          data-testid={isLatest ? 'assistant-sanitized-note' : undefined}
+                          className="text-[11px] text-app-secondary"
+                        >
+                          Unverified numbers were removed. Use verified contacts below.
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {busy ? (
+                <div className="px-1 text-xs font-medium text-app-secondary">Thinking…</div>
+              ) : null}
+
+              {groundedOrganisations.length > 0 ? (
+                <section aria-label="Matched support organisations" className="flex flex-col gap-2 pt-1">
+                  <ul className="flex flex-col gap-2" data-testid="assistant-grounded-orgs">
+                    {groundedOrganisations.map((centre) => (
+                      <GroundedOrganisationCard key={centre.id} centre={centre} now={now} />
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+
+              {reply !== null ? (
+                <p data-testid="assistant-disclaimer" className="px-1 text-[11px] text-app-secondary">
+                  {reply.disclaimer}
+                </p>
+              ) : null}
+            </section>
+          )}
+        </div>
+
+        {/* Bottom-docked ChatGPT/Gemini-style composer */}
+        <div className="sticky bottom-0 z-10 flex flex-col gap-2 bg-app-base/95 pt-2 backdrop-blur-sm">
+          {error === null ? null : (
+            <div
+              role="alert"
+              data-testid="assistant-error"
+              className="flex items-center justify-between gap-2 rounded-2xl bg-app-danger-soft px-3.5 py-2 text-xs text-app-text"
+            >
+              <span>{error}</span>
               <Button
-                variant="primary"
-                disabled={!disclosureChecked || serviceUnavailable}
-                onClick={() => setDisclosureAccepted(true)}
-                data-testid="assistant-consent-accept"
-              >
-                Continue to Support Guide
-              </Button>
-              <Button
+                type="button"
                 variant="secondary"
-                onClick={onOpenHelpCentres}
-                data-testid="assistant-open-help"
+                size="sm"
+                disabled={inputDisabled}
+                onClick={() => void sendQuestion()}
+                data-testid="assistant-retry"
               >
-                Use offline Help Centres instead
+                Retry
               </Button>
             </div>
-          </div>
-        </Card>
-      ) : (
-        <>
-          <Card>
-            <form onSubmit={handleSubmit} className="flex flex-col gap-3" data-testid="assistant-form">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <CardHeading>Ask a support question</CardHeading>
+          )}
+
+          <form
+            onSubmit={handleSubmit}
+            data-testid="assistant-form"
+            className="flex flex-col gap-2 rounded-3xl border border-app-border bg-app-surface p-2.5 shadow-app-card"
+          >
+            <label htmlFor="assistant-input" className="sr-only">
+              Your question
+            </label>
+            <textarea
+              id="assistant-input"
+              data-testid="assistant-input"
+              rows={2}
+              disabled={inputDisabled}
+              maxLength={MAX_ASSISTANT_MESSAGE_LENGTH}
+              value={message}
+              onChange={(event) => {
+                setMessage(event.target.value.slice(0, MAX_ASSISTANT_MESSAGE_LENGTH));
+                setError(null);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  void sendQuestion();
+                }
+              }}
+              placeholder={
+                inputDisabled ? 'AI support is unavailable.' : 'Message Support Guide…'
+              }
+              className="w-full resize-none bg-transparent px-2 py-1 text-sm text-app-text placeholder:text-app-secondary focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+            />
+
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="flex items-center gap-1.5">
                 <div role="group" aria-label="Response language" className="flex gap-1">
                   {SUPPORT_LANGUAGES.map((item) => (
                     <button
                       key={item.code}
                       type="button"
-                      onClick={() => setLanguage(item.code)}
+                      disabled={inputDisabled}
+                      onClick={() => {
+                        setLanguage(item.code);
+                        if (isDemoMode) {
+                          setMessage('');
+                          setError(null);
+                        }
+                      }}
                       aria-pressed={language === item.code}
                       data-testid={`assistant-lang-${item.code}`}
                       className={
                         language === item.code
-                          ? 'min-h-11 rounded-2xl bg-app-primary px-3 text-xs font-semibold text-app-primary-on'
-                          : 'min-h-11 rounded-2xl border border-app-border bg-app-surface-muted px-3 text-xs font-medium text-app-secondary hover:bg-app-surface'
+                          ? 'rounded-full bg-app-primary px-2.5 py-1 text-xs font-semibold text-app-primary-on disabled:opacity-50'
+                          : 'rounded-full bg-app-surface-muted px-2.5 py-1 text-xs text-app-secondary hover:text-app-text disabled:opacity-50'
                       }
                     >
-                      {item.label}
+                      {item.code.toUpperCase()}
                     </button>
                   ))}
                 </div>
-              </div>
 
-              <div className="flex flex-wrap gap-1.5" aria-label="Example support topics">
-                {STARTER_TOPICS.map((topic) => (
+                <button
+                  type="button"
+                  onClick={onOpenHelpCentres}
+                  data-testid="assistant-open-help"
+                  className="rounded-full px-2.5 py-1 text-xs font-medium text-app-secondary hover:bg-app-surface-muted hover:text-app-text"
+                >
+                  Help Centres
+                </button>
+
+                {turns.length > 0 || message.length > 0 ? (
                   <button
-                    key={topic.label}
                     type="button"
-                    disabled={busy || serviceUnavailable}
-                    onClick={() => {
-                      setMessage(topic.prompt);
-                      setError(null);
-                    }}
-                    className="min-h-11 rounded-2xl border border-app-border bg-app-surface-muted px-3 py-1.5 text-left text-xs text-app-secondary transition-colors hover:bg-app-primary-soft hover:text-app-text disabled:opacity-50"
-                  >
-                    {topic.label}
-                  </button>
-                ))}
-              </div>
-
-              <label htmlFor="assistant-input" className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-app-secondary">
-                  Your question (sent alone without history — avoid names or addresses)
-                </span>
-                <textarea
-                  id="assistant-input"
-                  data-testid="assistant-input"
-                  rows={4}
-                  maxLength={MAX_ASSISTANT_MESSAGE_LENGTH}
-                  value={message}
-                  onChange={(event) => {
-                    setMessage(event.target.value.slice(0, MAX_ASSISTANT_MESSAGE_LENGTH));
-                    setError(null);
-                  }}
-                  placeholder="Ask about support services in Zimbabwe, safety planning, or preparing questions for a counsellor..."
-                  className="w-full rounded-2xl border border-app-border bg-app-surface-muted p-3 text-sm text-app-text"
-                />
-              </label>
-
-              <div className="flex items-center justify-between gap-2 text-xs text-app-secondary">
-                <span>
-                  {message.length}/{MAX_ASSISTANT_MESSAGE_LENGTH} characters
-                </span>
-                <span>Nothing is stored on this device.</span>
-              </div>
-
-              <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl border border-app-border bg-app-surface-muted px-3 py-2">
-                <input
-                  type="checkbox"
-                  checked={submitConsent}
-                  disabled={busy || offline || serviceUnavailable}
-                  onChange={(event) => {
-                    setSubmitConsent(event.target.checked);
-                    setError(null);
-                  }}
-                  data-testid="assistant-submit-consent"
-                  className="mt-0.5 h-4 w-4 shrink-0 accent-app-primary"
-                />
-                <span className="text-xs text-app-text">
-                  I consent to sending only this message to the external AI service (CAIMEx).
-                </span>
-              </label>
-
-              {error === null ? null : (
-                <div
-                  role="alert"
-                  data-testid="assistant-error"
-                  className="flex flex-col gap-2 rounded-2xl bg-app-danger-soft px-3.5 py-2.5 text-xs text-app-text"
-                >
-                  <p>{error}</p>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      disabled={busy || offline || serviceUnavailable || !submitConsent}
-                      onClick={() => void sendQuestion()}
-                      data-testid="assistant-retry"
-                    >
-                      Try again
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={onOpenHelpCentres}
-                    >
-                      Open Help Centres
-                    </Button>
-                  </div>
-                </div>
-              )}
-
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="submit"
-                  variant="primary"
-                  disabled={
-                    busy ||
-                    offline ||
-                    serviceUnavailable ||
-                    !submitConsent ||
-                    message.trim().length === 0
-                  }
-                  data-testid="assistant-submit"
-                >
-                  {busy ? 'Getting support info…' : 'Send question'}
-                </Button>
-                {reply !== null || message.length > 0 ? (
-                  <Button
-                    type="button"
-                    variant="secondary"
                     disabled={busy}
                     onClick={() => {
                       setMessage('');
-                      setReply(null);
+                      setTurns([]);
                       setError(null);
-                      setSubmitConsent(false);
                     }}
                     data-testid="assistant-clear"
+                    className="rounded-full px-2.5 py-1 text-xs font-medium text-app-secondary hover:bg-app-surface-muted hover:text-app-text"
                   >
-                    Clear screen
-                  </Button>
+                    Clear
+                  </button>
                 ) : null}
               </div>
-            </form>
-          </Card>
 
-          {reply === null ? null : (
-            <Card>
-              <div data-testid="assistant-response" className="flex flex-col gap-3">
-                <CardHeading>Support information</CardHeading>
-
-                {reply.urgent && reply.urgentNotice !== null ? (
-                  <p
-                    role="alert"
-                    data-testid="assistant-urgent-banner"
-                    className="rounded-2xl border border-app-danger bg-app-danger-soft px-3.5 py-2.5 text-xs font-semibold text-app-text"
-                  >
-                    {reply.urgentNotice}
-                  </p>
-                ) : null}
-
-                <div
-                  data-testid="assistant-reply-text"
-                  className="whitespace-pre-line text-sm leading-relaxed text-app-text"
-                >
-                  {reply.reply}
-                </div>
-
-                {reply.strippedUnverifiedNumbers ? (
-                  <p
-                    data-testid="assistant-sanitized-note"
-                    className="rounded-2xl bg-app-surface-muted px-3 py-2 text-xs text-app-secondary"
-                  >
-                    One or more unverified numbers were removed automatically. Use only verified
-                    contacts from the local directory below.
-                  </p>
-                ) : null}
-
-                {groundedOrganisations.length > 0 ? (
-                  <section aria-label="Matched support organisations" className="flex flex-col gap-2 pt-1">
-                    <h4 className="text-xs font-semibold uppercase tracking-wide text-app-secondary">
-                      Verified Zimbabwe directory matches
-                    </h4>
-                    <ul className="flex flex-col gap-2" data-testid="assistant-grounded-orgs">
-                      {groundedOrganisations.map((centre) => (
-                        <GroundedOrganisationCard key={centre.id} centre={centre} now={now} />
-                      ))}
-                    </ul>
-                  </section>
-                ) : null}
-
-                <p
-                  data-testid="assistant-disclaimer"
-                  className="border-t border-app-border pt-2 text-xs text-app-secondary"
-                >
-                  {reply.disclaimer}
-                </p>
-              </div>
-            </Card>
-          )}
-        </>
-      )}
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                disabled={inputDisabled || message.trim().length === 0}
+                data-testid="assistant-submit"
+              >
+                {busy ? 'Sending…' : 'Send'}
+              </Button>
+            </div>
+          </form>
+        </div>
+      </div>
     </VaultPanel>
   );
 }

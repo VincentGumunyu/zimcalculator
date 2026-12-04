@@ -150,6 +150,7 @@ export function PrivateAreaScreen({
           onWipeAllData={onWipeAllData}
           onLock={onLock}
           onBack={() => setView('home')}
+          onNavigate={setView}
         />
       ) : null}
 

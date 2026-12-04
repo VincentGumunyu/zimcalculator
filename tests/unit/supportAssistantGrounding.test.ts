@@ -46,9 +46,9 @@ describe('support assistant request validation', () => {
     expect(tooLong).toMatchObject({ ok: false, status: 413, code: 'payload_too_large' });
   });
 
-  it('rejects requests carrying conversation history or private vault fields', () => {
+  it('rejects requests carrying private vault fields or malformed history', () => {
     for (const extraField of [
-      { history: [{ role: 'user', content: 'prev' }] },
+      { history: 'not-an-array' },
       { diary: 'my private note' },
       { evidence: ['file.png'] },
       { contacts: ['+263771234567'] },

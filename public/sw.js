@@ -212,18 +212,34 @@ async function cacheFirstStatic(request) {
 }
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(SHELL_CACHE).then(precacheShell));
+  event.waitUntil(
+    caches
+      .open(SHELL_CACHE)
+      .then(precacheShell)
+      .then(() => {
+        if (typeof self.skipWaiting === 'function') {
+          return self.skipWaiting();
+        }
+      }),
+  );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((names) =>
-      Promise.all(
-        names
-          .filter((name) => name.startsWith(CACHE_PREFIX) && name !== SHELL_CACHE)
-          .map((name) => caches.delete(name)),
-      ),
-    ),
+    caches
+      .keys()
+      .then((names) =>
+        Promise.all(
+          names
+            .filter((name) => name.startsWith(CACHE_PREFIX) && name !== SHELL_CACHE)
+            .map((name) => caches.delete(name)),
+        ),
+      )
+      .then(() => {
+        if (self.clients && typeof self.clients.claim === 'function') {
+          return self.clients.claim();
+        }
+      }),
   );
 });
 

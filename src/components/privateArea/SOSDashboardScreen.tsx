@@ -1,20 +1,21 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Button } from '@/components/ui/Button';
-import { Card, CardHeading } from '@/components/ui/Card';
 import { ShieldAlertIcon } from '@/components/ui/icons';
 import {
-  createAlert,
-  createAlertLog,
-  createContactBook,
-  transition,
-  DELIVERY_METHOD,
-  describeAlertStatus,
-  requestLocation,
   buildAlertMessage,
   buildSmsComposerLink,
   buildSmsLink,
+  createAlert,
+  createAlertLog,
+  createContactBook,
+  DELIVERY_METHOD,
+  describeAlertStatus,
+  isDialableNumber,
+  requestLocation,
+  transition,
   type LocationOutcome,
   type TrustedContactInput,
 } from '@/features/emergency';
@@ -24,27 +25,19 @@ import { TrustedContactsCard } from './TrustedContactsCard';
 import { VaultPanel } from './VaultPanel';
 
 /**
- * Emergency SOS — prepare, review, and hand off an emergency message.
+ * Emergency SOS — calm 3-step flow:
+ *  1. Prepare SOS (auto-selected valid primary contact + one dominant action)
+ *  2. Review message (editable text, recipient confirmation, optional location)
+ *  3. Send using messaging application (real `sms:` hand-off + copy fallback)
  *
- * It prepares; it does not transmit. The application has no server, no SMS
- * account and no way to prove delivery, so the prepared message is handed to
- * the phone's messaging app through a real `sms:` link and only when the user
- * taps that link after reviewing the text.
- *
- * Location is strictly opt-in: geolocation is never requested unless the user
- * explicitly enables location sharing before preparing the message.
+ * It prepares; it does not silently transmit. Location is strictly opt-in from
+ * the review screen and is off by default.
  */
 
-type Step = 'idle' | 'preparing' | 'ready';
+type Step = 'prepare' | 'review';
 
-/** How long an opted-in position request may wait before preparing without one. */
-const POSITION_WAIT_MS = 2_500;
+const POSITION_WAIT_MS = 4_000;
 
-/**
- * Builds the editable SOS draft: the lead message, the opted-in position when
- * available, and any additional saved trusted contacts beyond the primary
- * recipient. Unverified or placeholder numbers are never injected.
- */
 function buildSosPayload(
   position: string | null,
   otherContacts: readonly TrustedContact[],
@@ -70,18 +63,18 @@ export function SOSDashboardScreen({ vault, onBack, onLock }: SOSDashboardScreen
   const [contactsLoading, setContactsLoading] = useState<boolean>(vault !== null);
   const [selectedContactId, setSelectedContactId] = useState<string | null>(null);
   const [manualRecipient, setManualRecipient] = useState(false);
+  const [contactsSheetOpen, setContactsSheetOpen] = useState(false);
+
+  const [step, setStep] = useState<Step>('prepare');
   const [includeLocation, setIncludeLocation] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [locationNote, setLocationNote] = useState<string | null>(null);
 
   const [alert, setAlert] = useState<EmergencyAlert | null>(null);
-  const [step, setStep] = useState<Step>('idle');
   const [payload, setPayload] = useState<string | null>(null);
-  const [lastLocation, setLastLocation] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
 
-  // A press claims a run number. Reset, a new press and an unmount each move it
-  // on, so a slow position fix or a pending timer can never write its result
-  // into a screen that has already moved on.
   const runRef = useRef(0);
   const timerRef = useRef<number | null>(null);
 
@@ -103,19 +96,19 @@ export function SOSDashboardScreen({ vault, onBack, onLock }: SOSDashboardScreen
     }
   }, [book]);
 
-  // Clear decrypted contact, draft, and location state immediately if the vault
-  // locks while this component is still mounted.
   useEffect(() => {
     if (vault === null) {
       setContacts([]);
       setContactsLoading(false);
       setSelectedContactId(null);
       setManualRecipient(false);
+      setContactsSheetOpen(false);
+      setStep('prepare');
       setIncludeLocation(false);
+      setLocating(false);
+      setLocationNote(null);
       setAlert(null);
-      setStep('idle');
       setPayload(null);
-      setLastLocation(null);
       setNotice(null);
       setCopyStatus(null);
       return;
@@ -123,9 +116,15 @@ export function SOSDashboardScreen({ vault, onBack, onLock }: SOSDashboardScreen
     void reloadContacts();
   }, [vault, reloadContacts]);
 
-  // Keep the active recipient selection valid when contacts are added, edited,
-  // or deleted. Defaults to the primary contact (or first saved contact) unless
-  // the user explicitly chose manual recipient selection.
+  const primaryContact = useMemo(
+    () => contacts.find((contact) => contact.isPrimary) ?? null,
+    [contacts],
+  );
+  const primaryContactInvalid =
+    primaryContact !== null && !isDialableNumber(primaryContact.phoneNumber);
+
+  // Auto-select valid primary contact; if the primary contact is invalid, do NOT
+  // silently fall back to another contact.
   useEffect(() => {
     if (contacts.length === 0) {
       setSelectedContactId(null);
@@ -134,45 +133,43 @@ export function SOSDashboardScreen({ vault, onBack, onLock }: SOSDashboardScreen
     if (manualRecipient) {
       return;
     }
-    const stillExists =
-      selectedContactId !== null && contacts.some((contact) => contact.id === selectedContactId);
-    if (!stillExists) {
-      const preferred = contacts.find((contact) => contact.isPrimary) ?? contacts[0] ?? null;
-      setSelectedContactId(preferred?.id ?? null);
+    const stillValid =
+      selectedContactId !== null &&
+      contacts.some(
+        (contact) => contact.id === selectedContactId && isDialableNumber(contact.phoneNumber),
+      );
+    if (stillValid) {
+      return;
     }
-  }, [contacts, manualRecipient, selectedContactId]);
+    if (primaryContact !== null) {
+      setSelectedContactId(primaryContactInvalid ? null : primaryContact.id);
+      return;
+    }
+    const firstValid = contacts.find((contact) => isDialableNumber(contact.phoneNumber)) ?? null;
+    setSelectedContactId(firstValid?.id ?? null);
+  }, [contacts, manualRecipient, primaryContact, primaryContactInvalid, selectedContactId]);
 
   const selectedContact = useMemo(
     () => contacts.find((contact) => contact.id === selectedContactId) ?? null,
     [contacts, selectedContactId],
   );
 
-  // What happened last time, read back from the vault so the screen cannot
-  // quietly forget an alert that was prepared on an earlier day.
   useEffect(() => {
     if (log === null) {
       return;
     }
     let cancelled = false;
-    void log.latest().then(async (latest) => {
+    void log.latest().then((latest) => {
       if (cancelled || latest === null) {
         return;
       }
       setAlert((current) => current ?? latest);
-      if (latest.locationPayload !== null && vault !== null) {
-        const text = await vault.openText(latest.locationPayload);
-        if (!cancelled) {
-          setLastLocation(text);
-        }
-      }
     });
     return () => {
       cancelled = true;
     };
-  }, [log, vault]);
+  }, [log]);
 
-  // Nothing may outlive the screen: a hand-off that completes after the area
-  // has locked would write an alert nobody is looking at.
   useEffect(() => {
     return () => {
       runRef.current += 1;
@@ -183,7 +180,6 @@ export function SOSDashboardScreen({ vault, onBack, onLock }: SOSDashboardScreen
     };
   }, []);
 
-  /** Writes the alert and reports whether the honest record was kept. */
   const record = useCallback(
     async (next: EmergencyAlert, message: string): Promise<void> => {
       setAlert(next);
@@ -239,126 +235,137 @@ export function SOSDashboardScreen({ vault, onBack, onLock }: SOSDashboardScreen
   );
 
   const handleSelectContact = useCallback((contact: TrustedContact) => {
+    if (!isDialableNumber(contact.phoneNumber)) {
+      return;
+    }
     setManualRecipient(false);
     setSelectedContactId(contact.id);
+    setContactsSheetOpen(false);
   }, []);
 
   const handleSelectManualRecipient = useCallback(() => {
     setManualRecipient(true);
     setSelectedContactId(null);
+    setContactsSheetOpen(false);
   }, []);
 
-  /**
-   * Prepares the SOS message for review.
-   *
-   * Geolocation is requested ONLY when `includeLocation` has been explicitly
-   * enabled by the user. When enabled, a deadline ensures a stalled permission
-   * prompt cannot block the screen. Nothing is sent automatically.
-   */
-  const startSos = useCallback(() => {
-    if (step !== 'idle') {
-      return;
-    }
-    const run = (runRef.current += 1);
+  /** STEP 1 -> STEP 2: Immediately prepare an editable SOS draft without forcing GPS. */
+  const prepareSos = useCallback(() => {
+    const otherContacts = contacts.filter(
+      (contact) => contact.id !== selectedContact?.id && isDialableNumber(contact.phoneNumber),
+    );
+    const body = buildSosPayload(null, otherContacts);
     const next = createAlert(DELIVERY_METHOD);
-    const wantsLocation = includeLocation;
-    const otherContacts =
-      selectedContact === null
-        ? contacts
-        : contacts.filter((contact) => contact.id !== selectedContact.id);
+    const prepared = transition(next, 'CONFIRMING', 'The alert was prepared for review.', {
+      locationConsentGranted: false,
+      locationPayload: null,
+    });
+    const queued = transition(
+      prepared,
+      'QUEUED',
+      'Message prepared without a position. Nothing has been sent.',
+    );
 
-    setStep('preparing');
-    setNotice(null);
+    setIncludeLocation(false);
+    setLocating(false);
+    setLocationNote(null);
     setCopyStatus(null);
-    setPayload(null);
-    setAlert(next);
+    setPayload(body);
+    setStep('review');
+    void record(
+      queued,
+      'Review your message below, then open your messaging app to send it.',
+    );
+  }, [contacts, record, selectedContact]);
 
-    void (async () => {
-      try {
-        let positionText: string | null = null;
-        let positionNote = 'Location not included.';
-
-        if (wantsLocation) {
-          const position = requestLocation(POSITION_WAIT_MS);
-          const deadline = new Promise<null>((resolve) => {
-            timerRef.current = window.setTimeout(() => {
-              timerRef.current = null;
-              resolve(null);
-            }, POSITION_WAIT_MS);
-          });
-          const outcome: LocationOutcome | null = await Promise.race([position, deadline]);
-          if (timerRef.current !== null) {
-            window.clearTimeout(timerRef.current);
-            timerRef.current = null;
-          }
-          if (runRef.current !== run) {
-            return;
-          }
-
-          if (outcome === null) {
-            positionNote = 'No position was ready in time. You can still share the message without it.';
-          } else if (outcome.status === 'shared') {
-            positionText = outcome.text;
-            positionNote = 'Your position was added.';
-          } else {
-            positionNote = outcome.detail;
-          }
+  /** STEP 2 optional location toggle: only requests GPS after explicit user action. */
+  const handleToggleLocation = useCallback(
+    async (checked: boolean) => {
+      setIncludeLocation(checked);
+      if (!checked) {
+        runRef.current += 1;
+        if (timerRef.current !== null) {
+          window.clearTimeout(timerRef.current);
+          timerRef.current = null;
         }
+        setLocating(false);
+        setLocationNote('Location removed from draft.');
+        setPayload((current) =>
+          current === null ? null : current.replace(/\nMy location: [^\n]+/g, ''),
+        );
+        return;
+      }
 
-        let locationPayload: EncryptedPayload | null = null;
-        if (positionText !== null && vault !== null) {
-          try {
-            locationPayload = await vault.sealText(`emergency-location:${next.id}`, positionText);
-            setLastLocation(positionText);
-          } catch {
-            positionNote = 'Your position was added, but it could not be stored on this device.';
-          }
+      const run = (runRef.current += 1);
+      setLocating(true);
+      setLocationNote('Checking your location…');
+
+      try {
+        const position = requestLocation(POSITION_WAIT_MS);
+        const deadline = new Promise<null>((resolve) => {
+          timerRef.current = window.setTimeout(() => {
+            timerRef.current = null;
+            resolve(null);
+          }, POSITION_WAIT_MS);
+        });
+        const outcome: LocationOutcome | null = await Promise.race([position, deadline]);
+        if (timerRef.current !== null) {
+          window.clearTimeout(timerRef.current);
+          timerRef.current = null;
         }
         if (runRef.current !== run) {
           return;
         }
+        setLocating(false);
 
-        const body = buildSosPayload(positionText, otherContacts);
+        if (outcome === null) {
+          setIncludeLocation(false);
+          setLocationNote('Location timed out. You can still send your message without it.');
+          return;
+        }
+        if (outcome.status !== 'shared') {
+          setIncludeLocation(false);
+          setLocationNote(outcome.detail);
+          return;
+        }
 
-        const prepared = transition(next, 'CONFIRMING', 'The alert was prepared for review.', {
-          locationConsentGranted: wantsLocation && positionText !== null,
-          locationPayload,
+        const coordsText = outcome.text;
+        setPayload((current) => {
+          const base = (current ?? buildAlertMessage(null)).replace(/\nMy location: [^\n]+/g, '');
+          return `${base}\nMy location: ${coordsText}`;
         });
-        const queued = transition(
-          prepared,
-          'QUEUED',
-          positionText === null
-            ? 'Message prepared without a position. Nothing has been sent.'
-            : 'Message prepared with a position. Nothing has been sent.',
-        );
 
-        setPayload(body);
-        setStep('ready');
-        await record(
-          queued,
-          `${positionNote} Review the message below, then open your messaging app and press send there.`,
-        );
+        let locationPayload: EncryptedPayload | null = null;
+        if (vault !== null && alert !== null) {
+          try {
+            locationPayload = await vault.sealText(`emergency-location:${alert.id}`, coordsText);
+          } catch {
+            // Non-fatal: coordinates are already in the editable draft.
+          }
+        }
+        if (alert !== null) {
+          await record(
+            transition(alert, 'QUEUED', 'Location coordinates added to the prepared draft.', {
+              locationConsentGranted: true,
+              locationPayload,
+            }),
+            'Location coordinates added to your draft. Nothing has been sent yet.',
+          );
+        }
+        setLocationNote('Location coordinates added to your message (not sent yet).');
       } catch {
         if (runRef.current !== run) {
           return;
         }
-        const failed = transition(next, 'FAILED', 'The message could not be prepared.', {
-          failureReason: 'The message could not be prepared on this device.',
-        });
-        setStep('idle');
-        setPayload(null);
-        await record(failed, 'Nothing was sent.');
+        setLocating(false);
+        setIncludeLocation(false);
+        setLocationNote('Could not get your location. You can still send the message without it.');
       }
-    })();
-  }, [contacts, includeLocation, record, selectedContact, step, vault]);
+    },
+    [alert, record, vault],
+  );
 
-  /**
-   * Records the hand-off at the moment the user opens their messaging app.
-   *
-   * The app still cannot know whether the message was sent, so the record stops
-   * at `SENDING` and says so. `SENT` remains reserved for a provider that
-   * actually confirms submission.
-   */
+  /** STEP 3: Hand off to the device messaging app without falsely claiming delivery. */
   const openMessages = useCallback(() => {
     if (alert === null || alert.status === 'SENDING' || alert.status === 'SENT') {
       return;
@@ -386,7 +393,7 @@ export function SOSDashboardScreen({ vault, onBack, onLock }: SOSDashboardScreen
 
   const reset = useCallback(() => {
     const cancelledBeforeHandOff =
-      step !== 'idle' &&
+      step === 'review' &&
       alert !== null &&
       alert.status !== 'SENDING' &&
       alert.status !== 'SENT';
@@ -396,7 +403,10 @@ export function SOSDashboardScreen({ vault, onBack, onLock }: SOSDashboardScreen
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
     }
-    setStep('idle');
+    setStep('prepare');
+    setIncludeLocation(false);
+    setLocating(false);
+    setLocationNote(null);
     setPayload(null);
     setCopyStatus(null);
 
@@ -405,9 +415,7 @@ export function SOSDashboardScreen({ vault, onBack, onLock }: SOSDashboardScreen
         transition(
           alert,
           'CANCELLED',
-          step === 'preparing'
-            ? 'Cancelled before the message was prepared.'
-            : 'The prepared message was discarded before the messaging app was opened.',
+          'The prepared message was discarded before the messaging app was opened.',
         ),
         'Nothing was sent.',
       );
@@ -424,9 +432,6 @@ export function SOSDashboardScreen({ vault, onBack, onLock }: SOSDashboardScreen
     setNotice(null);
   }, [alert, record, step]);
 
-  // Uses the explicitly chosen saved trusted contact, or the recipient-free
-  // composer so the user picks the recipient in their messaging app. Never
-  // addresses an unverified or hardcoded number.
   const smsHref =
     payload === null
       ? null
@@ -454,67 +459,120 @@ export function SOSDashboardScreen({ vault, onBack, onLock }: SOSDashboardScreen
         </Button>
       </header>
 
-      <Card>
-        <CardHeading>1. Choose recipient &amp; options</CardHeading>
-        <div className="flex flex-col gap-3 pt-3">
-          {contacts.length > 0 ? (
-            <fieldset className="flex flex-col gap-2" data-testid="sos-recipient-picker">
-              <legend className="text-xs font-medium text-app-secondary">Send message to</legend>
-              {contacts.map((contact) => {
-                const checked = !manualRecipient && selectedContactId === contact.id;
-                return (
-                  <label
-                    key={contact.id}
-                    className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-2xl border border-app-border bg-app-surface-muted px-3 py-2 has-checked:border-app-primary has-checked:bg-app-primary-soft"
-                  >
-                    <span className="flex items-center gap-3">
-                      <input
-                        type="radio"
-                        name="sos-recipient"
-                        checked={checked}
-                        onChange={() => handleSelectContact(contact)}
-                        data-testid={`sos-recipient-${contact.id}`}
-                        className="h-4 w-4 accent-app-primary"
-                      />
-                      <span className="flex flex-col">
-                        <span className="text-sm font-semibold text-app-text">
-                          {contact.displayName}
-                          {contact.isPrimary ? ' · Primary' : ''}
-                        </span>
-                        <span className="text-xs tabular-nums text-app-secondary">
-                          {contact.phoneNumber}
-                          {contact.relationship.length > 0 ? ` · ${contact.relationship}` : ''}
-                        </span>
-                      </span>
-                    </span>
-                  </label>
-                );
-              })}
-              <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-2xl border border-app-border bg-app-surface-muted px-3 py-2 has-checked:border-app-primary has-checked:bg-app-primary-soft">
-                <input
-                  type="radio"
-                  name="sos-recipient"
-                  checked={manualRecipient}
-                  onChange={handleSelectManualRecipient}
-                  data-testid="sos-recipient-manual"
-                  className="h-4 w-4 accent-app-primary"
-                />
-                <span className="text-sm text-app-text">Choose recipient in my messaging app</span>
-              </label>
-            </fieldset>
+      {/* Compact recipient summary — no duplicated contacts list on the main SOS screen */}
+      <section
+        aria-label="SOS recipient"
+        className="flex items-center justify-between gap-3 rounded-2xl border border-app-border bg-app-surface px-4 py-3 shadow-app-card"
+        data-testid="sos-selected-recipient"
+      >
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-medium text-app-secondary">Send to</p>
+          {contactsLoading ? (
+            <p className="text-sm text-app-secondary">Loading contacts…</p>
+          ) : selectedContact !== null ? (
+            <div className="flex flex-col">
+              <p className="truncate text-base font-semibold text-app-text">
+                {selectedContact.displayName}
+                {selectedContact.isPrimary ? ' · Primary' : ''}
+              </p>
+              <p className="text-xs tabular-nums text-app-secondary">
+                {selectedContact.phoneNumber}
+                {selectedContact.relationship.length > 0
+                  ? ` · ${selectedContact.relationship}`
+                  : ''}
+              </p>
+            </div>
+          ) : primaryContactInvalid ? (
+            <div data-testid="sos-invalid-primary">
+              <p className="text-sm font-semibold text-app-danger">
+                Primary contact number is invalid
+              </p>
+              <p className="text-xs text-app-secondary">
+                Update the number or choose a recipient in your messaging app.
+              </p>
+            </div>
+          ) : contacts.length === 0 ? (
+            <div data-testid="sos-no-contacts">
+              <p className="text-sm font-semibold text-app-text">
+                Choose recipient in messaging app
+              </p>
+              <p className="text-xs text-app-secondary">
+                No trusted contacts saved yet.
+              </p>
+            </div>
           ) : (
-            <p className="text-xs text-app-secondary" data-testid="sos-no-contacts">
-              No trusted contacts saved yet. Add one below to pre-fill their number, or prepare a
-              message now and pick the recipient in your messaging app.
+            <p className="text-sm font-semibold text-app-text">
+              Choose recipient in messaging app
             </p>
           )}
+        </div>
 
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => setContactsSheetOpen(true)}
+          data-testid="sos-change-contact"
+        >
+          {contacts.length === 0 ? 'Add contact' : 'Change contact'}
+        </Button>
+      </section>
+
+      {step === 'prepare' ? (
+        <div className="flex flex-col gap-3">
+          <button
+            type="button"
+            onClick={prepareSos}
+            data-testid="emergency-help"
+            className="flex min-h-[124px] w-full flex-col items-center justify-center gap-1 rounded-3xl bg-app-danger px-6 py-6 text-center text-2xl font-extrabold tracking-wide text-app-danger-on shadow-app-raised transition hover:opacity-95 active:scale-[0.99]"
+          >
+            <span>Prepare SOS Message</span>
+            <span className="text-xs font-medium tracking-normal opacity-90">
+              {selectedContact !== null
+                ? `To ${selectedContact.displayName} · Review before sending`
+                : 'Review message & open your messaging app'}
+            </span>
+          </button>
+        </div>
+      ) : (
+        <section
+          aria-label="Review and send SOS"
+          role="status"
+          data-testid="emergency-ready"
+          className="flex flex-col gap-4 rounded-3xl border border-app-border bg-app-surface p-4 shadow-app-card"
+        >
+          <div className="flex flex-col gap-1">
+            <h3 className="text-lg font-bold text-app-text">Review &amp; send SOS</h3>
+            <p className="text-xs font-medium text-app-danger">
+              Not sent yet — confirm sending in your messaging app.
+            </p>
+            <p className="text-xs text-app-secondary" data-testid="emergency-recipient-summary">
+              {selectedContact !== null
+                ? `Recipient: ${selectedContact.displayName} (${selectedContact.phoneNumber})`
+                : 'Recipient: Choose in your messaging app'}
+            </p>
+          </div>
+
+          <label htmlFor="emergency-message-input" className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-app-secondary">
+              Message (editable)
+            </span>
+            <textarea
+              id="emergency-message-input"
+              data-testid="emergency-message-input"
+              rows={4}
+              value={payload ?? ''}
+              onChange={(event) => setPayload(event.target.value)}
+              className="w-full rounded-2xl border border-app-border bg-app-surface-muted p-3 text-sm text-app-text"
+            />
+          </label>
+
+          {/* Optional location moved to Step 2 Review, strictly OFF by default */}
           <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl border border-app-border bg-app-surface-muted px-3 py-2.5">
             <input
               type="checkbox"
               checked={includeLocation}
-              disabled={step === 'preparing'}
-              onChange={(event) => setIncludeLocation(event.target.checked)}
+              disabled={locating}
+              onChange={(event) => void handleToggleLocation(event.target.checked)}
               data-testid="sos-include-location"
               className="mt-0.5 h-4 w-4 shrink-0 accent-app-primary"
             />
@@ -523,59 +581,23 @@ export function SOSDashboardScreen({ vault, onBack, onLock }: SOSDashboardScreen
                 Include my current location (optional)
               </span>
               <span className="text-xs text-app-secondary">
-                Off by default. Your browser only requests GPS coordinates if you turn this on and
-                prepare the message.
+                {locationNote ??
+                  'Off by default. GPS is only requested if you turn this on.'}
               </span>
             </span>
           </label>
-        </div>
-      </Card>
 
-      {step === 'ready' && payload !== null && smsHref !== null ? (
-        <Card>
-          <div
-            role="status"
-            data-testid="emergency-ready"
-            className="flex flex-col gap-3"
-          >
-            <div className="flex flex-col gap-1">
-              <p className="text-xl font-extrabold tracking-wide text-app-text">
-                2. Review &amp; share SOS message
-              </p>
-              <p className="text-sm font-semibold text-app-danger">
-                Not sent yet — confirm sending inside your messaging app.
-              </p>
-              <p className="text-xs text-app-secondary" data-testid="emergency-recipient-summary">
-                {selectedContact !== null
-                  ? `Recipient: ${selectedContact.displayName} (${selectedContact.phoneNumber})`
-                  : 'Recipient: You will pick the recipient in your messaging app.'}
-              </p>
-            </div>
-
-            <label htmlFor="emergency-message-input" className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-app-secondary">
-                Message text (you can edit before sharing)
-              </span>
-              <textarea
-                id="emergency-message-input"
-                data-testid="emergency-message-input"
-                rows={4}
-                value={payload}
-                onChange={(event) => setPayload(event.target.value)}
-                className="w-full rounded-2xl border border-app-border bg-app-surface-muted p-3 text-sm text-app-text"
-              />
-            </label>
-
+          {smsHref === null ? null : (
             <div className="flex flex-col gap-2">
               <a
                 href={smsHref}
                 onClick={openMessages}
                 data-testid="emergency-open-messages"
-                className="flex min-h-14 w-full items-center justify-center rounded-2xl bg-app-primary px-5 text-base font-semibold text-app-primary-on shadow-app-card transition hover:bg-app-primary-strong active:scale-95"
+                className="flex min-h-14 w-full items-center justify-center rounded-2xl bg-app-primary px-5 text-base font-semibold text-app-primary-on shadow-app-card transition hover:bg-app-primary-strong active:scale-[0.99]"
               >
                 {selectedContact !== null
-                  ? `Open Messages for ${selectedContact.displayName}`
-                  : 'Open Messages'}
+                  ? `Open Messaging App for ${selectedContact.displayName}`
+                  : 'Open Messaging App'}
               </a>
               <button
                 type="button"
@@ -587,107 +609,67 @@ export function SOSDashboardScreen({ vault, onBack, onLock }: SOSDashboardScreen
               </button>
               <p
                 role="status"
-                className="min-h-5 text-center text-xs text-app-secondary"
+                className="min-h-4 text-center text-xs text-app-secondary"
                 data-testid="emergency-copy-status"
               >
                 {copyStatus ?? ''}
               </p>
             </div>
+          )}
 
-            <div className="flex justify-center">
-              <button
-                type="button"
-                onClick={reset}
-                data-testid="emergency-reset"
-                className="min-h-11 rounded-xl px-3 text-sm font-medium text-app-secondary underline underline-offset-4 hover:text-app-text"
-              >
-                Discard &amp; start over
-              </button>
-            </div>
+          <div className="flex justify-center">
+            <button
+              type="button"
+              onClick={reset}
+              data-testid="emergency-reset"
+              className="min-h-11 rounded-xl px-3 text-sm font-medium text-app-secondary underline underline-offset-4 hover:text-app-text"
+            >
+              Discard &amp; start over
+            </button>
           </div>
-        </Card>
-      ) : (
-        <div className="flex flex-col gap-2">
-          <button
-            type="button"
-            onClick={startSos}
-            disabled={step === 'preparing'}
-            aria-busy={step === 'preparing'}
-            data-testid="emergency-help"
-            className={
-              step === 'preparing'
-                ? 'flex min-h-[132px] w-full items-center justify-center gap-3 rounded-2xl bg-app-danger px-5 py-6 text-2xl font-extrabold tracking-wide text-app-danger-on shadow-app-raised disabled:cursor-wait sm:text-3xl'
-                : 'flex min-h-[132px] w-full flex-col items-center justify-center gap-1 rounded-2xl bg-app-danger px-5 py-6 text-2xl font-extrabold tracking-wide text-app-danger-on shadow-app-raised transition hover:opacity-90 active:scale-95 sm:text-3xl'
-            }
-          >
-            {step === 'preparing' ? (
-              <>
-                <span
-                  className="h-7 w-7 animate-spin rounded-full border-[3px] border-current border-t-transparent"
-                  aria-hidden="true"
-                />
-                Preparing message…
-              </>
-            ) : (
-              <>
-                <span>PREPARE SOS MESSAGE</span>
-                <span className="text-xs font-medium tracking-normal opacity-90">
-                  {selectedContact !== null
-                    ? `For ${selectedContact.displayName} · Review before sending`
-                    : 'Choose recipient in your messaging app · Review before sending'}
-                </span>
-              </>
-            )}
-          </button>
-
-          {step === 'preparing' ? (
-            <div className="flex justify-center">
-              <button
-                type="button"
-                onClick={reset}
-                data-testid="emergency-reset"
-                className="min-h-11 rounded-xl px-3 text-sm font-medium text-app-secondary underline underline-offset-4 hover:text-app-text"
-              >
-                Cancel
-              </button>
-            </div>
-          ) : null}
-        </div>
+        </section>
       )}
 
-      <TrustedContactsCard
-        contacts={contacts}
-        loading={contactsLoading}
-        persistent={vault?.isPersistent() ?? false}
-        selectedContactId={manualRecipient ? null : selectedContactId}
-        onSelect={handleSelectContact}
-        onSave={handleSaveContact}
-        onRemove={handleRemoveContact}
-      />
-
       <footer className="mt-auto flex flex-col items-center gap-1 pt-2 text-center">
-        <p role="status" className="text-xs text-app-secondary" data-testid="emergency-notice">
-          {notice ?? ''}
-        </p>
+        {notice === null ? null : (
+          <p role="status" className="text-xs text-app-secondary" data-testid="emergency-notice">
+            {notice}
+          </p>
+        )}
         <p className="text-xs text-app-secondary" data-testid="emergency-last-alert">
           {describeAlertStatus(alert)}
         </p>
-        {payload === null ? null : (
-          <p
-            className="whitespace-pre-line text-xs text-app-secondary"
-            data-testid="emergency-message"
-          >
-            {payload}
-          </p>
-        )}
-        {lastLocation === null ? null : (
-          <p className="text-xs text-app-secondary">Last recorded position: {lastLocation}</p>
-        )}
-        <p className="text-xs text-app-secondary">
-          Nothing is sent automatically. You review the text and press send in your messaging app.
-          Verify every number before you rely on it.
-        </p>
       </footer>
+
+      <BottomSheet
+        open={contactsSheetOpen}
+        title="Trusted contacts"
+        onClose={() => setContactsSheetOpen(false)}
+      >
+        <div className="flex flex-col gap-4">
+          <button
+            type="button"
+            onClick={handleSelectManualRecipient}
+            data-testid="sos-recipient-manual"
+            className="flex min-h-11 w-full items-center justify-between rounded-2xl border border-app-border bg-app-surface-muted px-3 py-2 text-left text-sm font-medium text-app-text hover:bg-app-primary-soft"
+          >
+            <span>Choose recipient in my messaging app</span>
+            {manualRecipient ? (
+              <span className="text-xs font-semibold text-app-primary">Selected</span>
+            ) : null}
+          </button>
+
+          <TrustedContactsCard
+            contacts={contacts}
+            loading={contactsLoading}
+            persistent={vault?.isPersistent() ?? false}
+            selectedContactId={manualRecipient ? null : selectedContactId}
+            onSelect={handleSelectContact}
+            onSave={handleSaveContact}
+            onRemove={handleRemoveContact}
+          />
+        </div>
+      </BottomSheet>
     </VaultPanel>
   );
 }

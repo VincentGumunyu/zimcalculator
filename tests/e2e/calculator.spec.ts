@@ -179,8 +179,10 @@ test.describe('private area', () => {
     await expect(page.getByTestId('private-area')).toBeVisible(OPENING);
 
     await page.getByTestId('vault-open-emergency').click();
-    await expect(page.getByTestId('sos-include-location')).not.toBeChecked();
+    // Location is not forced before preparing an SOS.
+    await expect(page.getByTestId('sos-include-location')).toHaveCount(0);
 
+    await page.getByTestId('sos-change-contact').click();
     await page.getByTestId('contact-add').click();
     await page.getByTestId('contact-name').fill('Rudo');
     await page.getByTestId('contact-number').fill('+263 77 123 4567');
@@ -189,10 +191,13 @@ test.describe('private area', () => {
     await page.getByTestId('contact-submit').click();
 
     await expect(page.getByTestId('contact-list')).toContainText('Rudo');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('sos-selected-recipient')).toContainText('Rudo');
 
     await page.getByTestId('emergency-help').click();
     await expect(page.getByTestId('emergency-ready')).toBeVisible();
     await expect(page.getByTestId('emergency-ready')).toContainText('Not sent yet');
+    await expect(page.getByTestId('sos-include-location')).not.toBeChecked();
 
     await page.getByTestId('emergency-message-input').fill('Need help, please call me.');
     await expect(page.getByTestId('emergency-open-messages')).toHaveAttribute(
@@ -231,13 +236,13 @@ test.describe('private area', () => {
     );
     await expect(page).toHaveURL(/\/$/);
 
-    // Support Guide (AI) clearly reports unavailable when CAIMEx is unconfigured/unapproved
-    // and keeps local Help Centres accessible without fake AI replies.
+    // Support Guide (AI) clearly identifies CAIMEx, reports unavailable when unconfigured/unapproved,
+    // disables input, and keeps local Help Centres accessible without fake AI replies.
     await page.getByTestId('vault-nav-assistant').click();
-    await expect(page.getByTestId('assistant-consent-card')).toBeVisible();
+    await expect(page.getByTestId('assistant-provider-disclosure')).toContainText(/AI provider:\s*CAIMEx/i);
     await expect(page.getByTestId('assistant-unavailable-banner')).toBeVisible();
-    await page.getByTestId('assistant-consent-checkbox').check();
-    await expect(page.getByTestId('assistant-consent-accept')).toBeDisabled();
+    await expect(page.getByTestId('assistant-input')).toBeDisabled();
+    await expect(page.getByTestId('assistant-submit')).toBeDisabled();
     await page.getByTestId('assistant-unavailable-help-btn').click();
     await expect(page.getByTestId('help-list')).toBeVisible();
 

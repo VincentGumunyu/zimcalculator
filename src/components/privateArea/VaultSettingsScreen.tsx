@@ -2,26 +2,33 @@
 
 import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Card, CardHeading } from '@/components/ui/Card';
 import {
-  PIN_MAX_LENGTH,
   NEW_PIN_MIN_LENGTH,
+  PIN_MAX_LENGTH,
   isValidNewPin,
   type ChangePinOutcome,
   type VaultWipePart,
   type VaultWipeResult,
 } from '@/features/privateArea';
 import { useSettings } from '@/features/settings/SettingsContext';
-import { AUTO_LOCK_CHOICES } from '@/features/settings/types';
+import {
+  AUTO_LOCK_CHOICES,
+  SUPPORTED_LANGUAGES,
+  THEME_PREFERENCES,
+} from '@/features/settings/types';
+import type { SupportedLanguage, ThemePreference } from '@/types';
+import type { VaultView } from './VaultHomeScreen';
 import { VaultPanel } from './VaultPanel';
 
 /**
- * Lock settings, kept out of the vault's front page.
+ * Organised Vault Settings in four clear categories:
+ *  - YOUR SAFETY
+ *  - APP ACCESS
+ *  - YOUR INFORMATION
+ *  - APP PREFERENCES
  *
- * The copy is deliberately plain and honest. It names what the lock protects
- * and, just as importantly, what it does not: a safety feature that oversells
- * itself is more dangerous than no feature, because it changes what somebody is
- * willing to risk.
+ * Uses a calm list-based layout with plain English and keeps Lock Now easy to
+ * reach while separating permanent deletion from ordinary settings.
  */
 
 const AUTO_LOCK_LABELS: Record<number, string> = {
@@ -30,6 +37,18 @@ const AUTO_LOCK_LABELS: Record<number, string> = {
   5: 'After 5 minutes',
   15: 'After 15 minutes',
   30: 'After 30 minutes',
+};
+
+const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
+  en: 'English',
+  sn: 'Shona',
+  nd: 'Ndebele',
+};
+
+const THEME_LABELS: Record<ThemePreference, string> = {
+  system: 'Match device',
+  light: 'Light',
+  dark: 'Dark',
 };
 
 const WIPE_PART_LABELS: Record<VaultWipePart, string> = {
@@ -45,6 +64,15 @@ export interface VaultSettingsScreenProps {
   readonly onWipeAllData: () => Promise<VaultWipeResult>;
   readonly onLock: () => void;
   readonly onBack: () => void;
+  readonly onNavigate?: (view: VaultView) => void;
+}
+
+function SectionHeading({ children }: { readonly children: string }) {
+  return (
+    <h3 className="px-1 text-xs font-bold uppercase tracking-wider text-app-secondary">
+      {children}
+    </h3>
+  );
 }
 
 export function VaultSettingsScreen({
@@ -53,6 +81,7 @@ export function VaultSettingsScreen({
   onWipeAllData,
   onLock,
   onBack,
+  onNavigate,
 }: VaultSettingsScreenProps) {
   const { settings, updateSettings } = useSettings();
 
@@ -125,7 +154,7 @@ export function VaultSettingsScreen({
         <Button variant="onPrimary" onClick={onBack} data-testid="vault-back">
           Back
         </Button>
-        <h2 className="text-lg font-semibold text-app-primary-on">Vault settings</h2>
+        <h2 className="text-lg font-semibold text-app-primary-on">Settings</h2>
         <Button
           variant="onPrimary"
           onClick={onLock}
@@ -136,209 +165,345 @@ export function VaultSettingsScreen({
         </Button>
       </header>
 
-      <Card>
-        <CardHeading>Unlocked on this device</CardHeading>
-        <p className="pt-2 text-sm text-app-secondary">
-          {settings.autoLockMinutes === 0
-            ? 'It stays open until you lock it.'
-            : `It closes by itself after ${settings.autoLockMinutes} minute${
-                settings.autoLockMinutes === 1 ? '' : 's'
-              } without use, and whenever you leave the app.`}
-        </p>
-        <p className="pt-2 text-xs text-app-secondary">
-          Nothing here is uploaded. Everything stays encrypted on this device and is only readable
-          while it is unlocked.
-        </p>
-      </Card>
+      {/* 1. YOUR SAFETY */}
+      <section aria-label="Your safety" className="flex flex-col gap-2">
+        <SectionHeading>Your safety</SectionHeading>
+        <div className="divide-y divide-app-border rounded-3xl border border-app-border bg-app-surface shadow-app-card">
+          <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-app-text">Trusted contacts</p>
+              <p className="text-xs text-app-secondary">
+                Choose and manage who receives your SOS message.
+              </p>
+            </div>
+            {onNavigate ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => onNavigate('emergency')}
+                data-testid="settings-open-contacts"
+              >
+                Manage
+              </Button>
+            ) : null}
+          </div>
+          <div className="px-4 py-3.5">
+            <p className="text-sm font-semibold text-app-text">Emergency preferences</p>
+            <p className="text-xs text-app-secondary">
+              SOS messages are reviewed before sending in your messaging app. Location sharing is
+              off by default.
+            </p>
+          </div>
+        </div>
+      </section>
 
-      <Card>
-        <CardHeading id="private-area-code-heading">Your code</CardHeading>
-        <form
-          className="flex flex-col gap-3 pt-3"
-          onSubmit={handleChangePin}
-          data-testid="private-area-change-pin"
-        >
-          <PinField
-            id="private-area-current-pin"
-            label="Current code"
-            value={currentPin}
-            onChange={setCurrentPin}
-          />
-          <PinField
-            id="private-area-next-pin"
-            label="New code"
-            value={nextPin}
-            onChange={setNextPin}
-          />
-          <PinField
-            id="private-area-repeat-pin"
-            label="New code again"
-            value={repeatPin}
-            onChange={setRepeatPin}
-          />
-          <p className="text-xs text-app-secondary">
-            Choose a code of {NEW_PIN_MIN_LENGTH} to {PIN_MAX_LENGTH} digits. Changing the code
-            keeps everything you already saved (including vaults originally created with a 4-digit
-            code).
-          </p>
-          <Button type="submit" variant="primary" disabled={busy} data-testid="private-area-save-pin">
-            {busy ? 'Saving…' : 'Save the new code'}
-          </Button>
-          <p role="status" className="min-h-5 text-sm text-app-secondary">
-            {message ?? ''}
-          </p>
-        </form>
-      </Card>
-
-      <Card>
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1 text-sm font-semibold text-app-text">Close by itself</legend>
-          {AUTO_LOCK_CHOICES.map((choice) => (
-            <label
-              key={choice}
-              className="flex min-h-11 cursor-pointer items-center gap-3 rounded-2xl border border-app-border bg-app-surface-muted px-3 py-2 has-checked:border-app-primary has-checked:bg-app-primary-soft"
+      {/* 2. APP ACCESS */}
+      <section aria-label="App access" className="flex flex-col gap-2">
+        <SectionHeading>App access</SectionHeading>
+        <div className="divide-y divide-app-border rounded-3xl border border-app-border bg-app-surface shadow-app-card">
+          <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-app-text">Lock application</p>
+              <p className="text-xs text-app-secondary">
+                {settings.autoLockMinutes === 0
+                  ? 'It stays open until you lock it.'
+                  : `It closes by itself after ${settings.autoLockMinutes} minute${
+                      settings.autoLockMinutes === 1 ? '' : 's'
+                    } without use, and whenever you leave the app.`}
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={onLock}
+              data-testid="settings-lock-now"
             >
-              <input
-                type="radio"
-                name="auto-lock"
-                value={choice}
-                checked={settings.autoLockMinutes === choice}
-                onChange={() => updateSettings({ autoLockMinutes: choice })}
-                data-testid={`private-area-auto-lock-${choice}`}
-                className="h-4 w-4 accent-app-primary"
+              Lock now
+            </Button>
+          </div>
+
+          <div className="px-4 py-3.5">
+            <h4 id="private-area-code-heading" className="text-sm font-semibold text-app-text">
+              Change PIN
+            </h4>
+            <p className="pt-0.5 text-xs text-app-secondary">
+              Use {NEW_PIN_MIN_LENGTH} to {PIN_MAX_LENGTH} digits. Changing your PIN keeps all saved
+              notes, contacts, and files.
+            </p>
+            <form
+              className="flex flex-col gap-3 pt-3"
+              onSubmit={handleChangePin}
+              data-testid="private-area-change-pin"
+            >
+              <PinField
+                id="private-area-current-pin"
+                label="Current code"
+                value={currentPin}
+                onChange={setCurrentPin}
               />
-              <span className="text-sm text-app-text">
-                {AUTO_LOCK_LABELS[choice] ?? `After ${choice} minutes`}
-              </span>
-            </label>
-          ))}
-        </fieldset>
-      </Card>
-
-      <Card>
-        <CardHeading>What this does and does not protect</CardHeading>
-        <ul className="list-disc space-y-1 pl-5 pt-2 text-xs text-app-secondary">
-          <li>Your code is never stored. It is only used to unlock what is saved here.</li>
-          <li>
-            A short code can still be guessed by somebody holding this phone, so a longer one is
-            safer.
-          </li>
-          <li>
-            Anyone who watches you type it, or who picks the phone up while the area is open, can
-            read what is inside.
-          </li>
-          <li>Leaving the app closes the area, and coming back never opens it by itself.</li>
-        </ul>
-      </Card>
-
-      <Card>
-        <CardHeading>Reset authentication (remove PIN only)</CardHeading>
-        <p className="pt-2 text-xs text-app-secondary">
-          Removes your PIN lock from this device so the code stops unlocking the area. Existing
-          encrypted records become permanently unreadable, but raw encrypted blobs remain in browser
-          storage unless you delete all vault data below.
-        </p>
-        {confirmingForget ? (
-          <div className="flex flex-col gap-3 pt-2">
-            <p className="text-sm text-app-secondary">
-              The code is deleted and anything saved behind it becomes unreadable. This cannot be
-              undone.
-            </p>
-            <div className="flex gap-2">
-              <Button variant="danger" onClick={onForget} data-testid="private-area-forget-confirm">
-                Delete the code
+              <PinField
+                id="private-area-next-pin"
+                label="New code"
+                value={nextPin}
+                onChange={setNextPin}
+              />
+              <PinField
+                id="private-area-repeat-pin"
+                label="New code again"
+                value={repeatPin}
+                onChange={setRepeatPin}
+              />
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={busy}
+                data-testid="private-area-save-pin"
+              >
+                {busy ? 'Saving…' : 'Save new PIN'}
               </Button>
+              <p role="status" className="min-h-4 text-xs text-app-secondary">
+                {message ?? ''}
+              </p>
+            </form>
+          </div>
+
+          <fieldset className="flex flex-col gap-2 px-4 py-3.5">
+            <legend className="text-sm font-semibold text-app-text">Auto-lock timer</legend>
+            <p className="pb-1 text-xs text-app-secondary">
+              Close the private area automatically after inactivity.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {AUTO_LOCK_CHOICES.map((choice) => (
+                <label
+                  key={choice}
+                  className="flex min-h-11 cursor-pointer items-center gap-2 rounded-2xl border border-app-border bg-app-surface-muted px-3 py-1.5 text-xs font-medium text-app-text has-checked:border-app-primary has-checked:bg-app-primary-soft"
+                >
+                  <input
+                    type="radio"
+                    name="auto-lock"
+                    value={choice}
+                    checked={settings.autoLockMinutes === choice}
+                    onChange={() => updateSettings({ autoLockMinutes: choice })}
+                    data-testid={`private-area-auto-lock-${choice}`}
+                    className="h-4 w-4 accent-app-primary"
+                  />
+                  <span>{AUTO_LOCK_LABELS[choice] ?? `After ${choice} minutes`}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <div className="px-4 py-3.5">
+            <p className="text-sm font-semibold text-app-text">Privacy and security</p>
+            <ul className="list-disc space-y-1 pl-5 pt-1.5 text-xs text-app-secondary">
+              <li>Your PIN is never saved; it only unlocks what is on this device.</li>
+              <li>A longer PIN is harder to guess if someone holds your phone.</li>
+              <li>Leaving or hiding the app locks the private area right away.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. YOUR INFORMATION */}
+      <section aria-label="Your information" className="flex flex-col gap-2">
+        <SectionHeading>Your information</SectionHeading>
+        <div className="divide-y divide-app-border rounded-3xl border border-app-border bg-app-surface shadow-app-card">
+          <div className="px-4 py-3.5">
+            <p className="text-sm font-semibold text-app-text">Storage information</p>
+            <p className="text-xs text-app-secondary">
+              Your diary notes, trusted contacts, and evidence files stay encrypted on this device
+              and are never uploaded.
+            </p>
+          </div>
+
+          {onNavigate ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3.5">
+              <div>
+                <p className="text-sm font-semibold text-app-text">Manage private data</p>
+                <p className="text-xs text-app-secondary">
+                  Review or remove individual diary notes and files.
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => onNavigate('diary')}
+                  data-testid="settings-open-diary"
+                >
+                  Diary
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => onNavigate('evidence')}
+                  data-testid="settings-open-evidence"
+                >
+                  Evidence
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="px-4 py-3.5">
+            <p className="text-sm font-semibold text-app-text">Remove PIN lock only</p>
+            <p className="pt-0.5 text-xs text-app-secondary">
+              Stops your PIN from opening the private area. Saved encrypted records stay in browser
+              storage until you delete all data below.
+            </p>
+            {confirmingForget ? (
+              <div className="flex flex-col gap-2 pt-3">
+                <p className="text-xs font-medium text-app-danger">
+                  Remove the PIN lock? Saved records will become unreadable.
+                </p>
+                <div className="flex gap-2">
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={onForget}
+                    data-testid="private-area-forget-confirm"
+                  >
+                    Delete the code
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setConfirmingForget(false)}
+                    data-testid="private-area-forget-cancel"
+                  >
+                    Keep it
+                  </Button>
+                </div>
+              </div>
+            ) : (
               <Button
                 variant="secondary"
-                onClick={() => setConfirmingForget(false)}
-                data-testid="private-area-forget-cancel"
+                size="sm"
+                className="mt-2.5"
+                onClick={() => setConfirmingForget(true)}
+                data-testid="private-area-forget"
               >
-                Keep it
+                Remove PIN only
               </Button>
-            </div>
+            )}
           </div>
-        ) : (
-          <Button
-            variant="ghost"
-            fullWidth
-            className="mt-2"
-            onClick={() => setConfirmingForget(true)}
-            data-testid="private-area-forget"
-          >
-            Remove the code
-          </Button>
-        )}
-      </Card>
+        </div>
 
-      <Card>
-        <CardHeading>Permanently delete all vault data</CardHeading>
-        <p className="pt-2 text-xs text-app-secondary">
-          Erases all encrypted diary entries, saved drafts, trusted contacts, alert logs, encrypted
-          evidence files in IndexedDB, and your vault PIN from this device.
-        </p>
-        {confirmingWipe ? (
-          <div className="flex flex-col gap-3 pt-2">
-            <p className="text-sm font-medium text-app-danger">
-              Everything inside the vault will be permanently deleted from this device. This cannot
-              be undone.
-            </p>
-            <div className="flex gap-2">
-              <Button
-                variant="danger"
-                disabled={wiping}
-                onClick={() => void handleWipeAllData()}
-                data-testid="private-area-wipe-confirm"
-              >
-                {wiping ? 'Deleting…' : 'Delete everything'}
-              </Button>
-              <Button
-                variant="secondary"
-                disabled={wiping}
-                onClick={() => {
-                  setConfirmingWipe(false);
-                  setWipeError(null);
-                }}
-                data-testid="private-area-wipe-cancel"
-              >
-                Cancel
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <Button
-            variant="danger"
-            fullWidth
-            className="mt-3"
-            onClick={() => {
-              setConfirmingWipe(true);
-              setWipeError(null);
-            }}
-            data-testid="private-area-wipe"
-          >
-            Delete all vault data
-          </Button>
-        )}
-        {wipeError === null ? null : (
-          <p
-            role="alert"
-            data-testid="private-area-wipe-error"
-            className="mt-3 rounded-2xl bg-app-danger-soft px-3 py-2 text-xs text-app-text"
-          >
-            {wipeError}
+        {/* Visually separated permanent deletion block */}
+        <div className="rounded-3xl border border-app-danger/40 bg-app-danger-soft/40 p-4">
+          <p className="text-sm font-semibold text-app-danger">Permanent deletion</p>
+          <p className="pt-1 text-xs text-app-secondary">
+            Permanently erases all diary entries, drafts, trusted contacts, SOS logs, evidence
+            files, and your PIN from this device.
           </p>
-        )}
-      </Card>
+          {confirmingWipe ? (
+            <div className="flex flex-col gap-3 pt-3">
+              <p className="text-xs font-semibold text-app-danger">
+                Everything inside the vault will be permanently deleted. This cannot be undone.
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  variant="danger"
+                  disabled={wiping}
+                  onClick={() => void handleWipeAllData()}
+                  data-testid="private-area-wipe-confirm"
+                >
+                  {wiping ? 'Deleting…' : 'Delete everything'}
+                </Button>
+                <Button
+                  variant="secondary"
+                  disabled={wiping}
+                  onClick={() => {
+                    setConfirmingWipe(false);
+                    setWipeError(null);
+                  }}
+                  data-testid="private-area-wipe-cancel"
+                >
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Button
+              variant="danger"
+              fullWidth
+              className="mt-3"
+              onClick={() => {
+                setConfirmingWipe(true);
+                setWipeError(null);
+              }}
+              data-testid="private-area-wipe"
+            >
+              Delete all vault data
+            </Button>
+          )}
+          {wipeError === null ? null : (
+            <p
+              role="alert"
+              data-testid="private-area-wipe-error"
+              className="mt-3 rounded-2xl bg-app-danger-soft px-3 py-2 text-xs text-app-text"
+            >
+              {wipeError}
+            </p>
+          )}
+        </div>
+      </section>
+
+      {/* 4. APP PREFERENCES */}
+      <section aria-label="App preferences" className="flex flex-col gap-2">
+        <SectionHeading>App preferences</SectionHeading>
+        <div className="divide-y divide-app-border rounded-3xl border border-app-border bg-app-surface shadow-app-card">
+          <fieldset className="flex flex-col gap-2 px-4 py-3.5">
+            <legend className="text-sm font-semibold text-app-text">Language</legend>
+            <div className="flex flex-wrap gap-2">
+              {SUPPORTED_LANGUAGES.map((lang) => (
+                <label
+                  key={lang}
+                  className="flex min-h-11 cursor-pointer items-center gap-2 rounded-2xl border border-app-border bg-app-surface-muted px-3 py-1.5 text-xs font-medium text-app-text has-checked:border-app-primary has-checked:bg-app-primary-soft"
+                >
+                  <input
+                    type="radio"
+                    name="app-language"
+                    value={lang}
+                    checked={settings.language === lang}
+                    onChange={() => updateSettings({ language: lang })}
+                    data-testid={`settings-language-${lang}`}
+                    className="h-4 w-4 accent-app-primary"
+                  />
+                  <span>{LANGUAGE_LABELS[lang]}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <fieldset className="flex flex-col gap-2 px-4 py-3.5">
+            <legend className="text-sm font-semibold text-app-text">Appearance</legend>
+            <div className="flex flex-wrap gap-2">
+              {THEME_PREFERENCES.map((theme) => (
+                <label
+                  key={theme}
+                  className="flex min-h-11 cursor-pointer items-center gap-2 rounded-2xl border border-app-border bg-app-surface-muted px-3 py-1.5 text-xs font-medium text-app-text has-checked:border-app-primary has-checked:bg-app-primary-soft"
+                >
+                  <input
+                    type="radio"
+                    name="app-appearance"
+                    value={theme}
+                    checked={settings.theme === theme}
+                    onChange={() => updateSettings({ theme })}
+                    data-testid={`settings-theme-${theme}`}
+                    className="h-4 w-4 accent-app-primary"
+                  />
+                  <span>{THEME_LABELS[theme]}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </div>
+      </section>
     </VaultPanel>
   );
 }
 
-/**
- * Code entry used when changing the code.
- *
- * A masked, digits-only field: the platform keyboard is offered as a numeric
- * one, and everything that is not a digit is dropped as it is typed so the
- * value can be validated with exactly the same rule the keypad gesture uses.
- */
 function PinField({
   id,
   label,

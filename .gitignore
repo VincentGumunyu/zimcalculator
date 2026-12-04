@@ -44,3 +44,4 @@ vitest-*.txt
 
 # typescript
 *.tsbuildinfo
+.env*

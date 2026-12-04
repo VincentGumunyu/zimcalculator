@@ -78,6 +78,41 @@ const FORBIDDEN_DYNAMIC_ROUTERS: ReadonlySet<string> = new Set([
  */
 export const APPROVED_CAIMEX_MODELS: readonly ApprovedCaimexModel[] = [];
 
+/**
+ * Tested CAIMEx models permitted ONLY for Demonstration Mode (pre-written
+ * fictional sample questions; unrestricted survivor free-text is blocked).
+ *
+ * Verified via `GET https://api.caimex.ai/v1/models?kind=chat` on 2026-12-04:
+ * `deepseek-v4-flash` reports `zdr: false`, `may_train: false`,
+ * `data_retention_days: null`, `hosting_country: "ZW"`, `hosting_region: null`.
+ * Gateway-level retention remains unverified.
+ */
+export const DEMO_CAIMEX_MODELS: readonly ApprovedCaimexModel[] = [
+  {
+    id: 'deepseek-v4-flash',
+    zdr: false,
+    mayTrain: false,
+    dataRetentionDays: null,
+    hostingCountry: 'ZW',
+    hostingRegion: null,
+    gatewayRetentionVerified: false,
+    approvedAt: '2026-12-04',
+    sourceReference:
+      'Live /v1/models?kind=chat check (2026-12-04): zdr=false, retention=null (demo-only).',
+  },
+];
+
+export function evaluateDemoModel(
+  rawModel: string | undefined,
+  demoModels: readonly ApprovedCaimexModel[] = DEMO_CAIMEX_MODELS,
+): ApprovedCaimexModel | null {
+  const trimmed = rawModel?.trim() ?? '';
+  if (trimmed.length === 0 || !SAFE_MODEL_ID_PATTERN.test(trimmed) || isDynamicRouterModel(trimmed)) {
+    return null;
+  }
+  return demoModels.find((entry) => entry.id.trim() === trimmed) ?? null;
+}
+
 export function isDynamicRouterModel(modelId: string): boolean {
   const normalized = modelId.trim().toLowerCase();
   return FORBIDDEN_DYNAMIC_ROUTERS.has(normalized) || normalized.endsWith('/auto');

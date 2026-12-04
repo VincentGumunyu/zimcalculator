@@ -434,8 +434,8 @@ describe('private area - navigation inside the area', () => {
 
       press('vault-open-emergency');
 
-      // Location opt-in is strictly OFF by default.
-      expect(screen.getByTestId('sos-include-location')).not.toBeChecked();
+      // Step 1 does not force a location decision before preparing.
+      expect(screen.queryByTestId('sos-include-location')).toBeNull();
 
       press('emergency-help');
 
@@ -443,11 +443,14 @@ describe('private area - navigation inside the area', () => {
         timeout: 8_000,
       });
 
+      // Location opt-in is strictly OFF by default in Step 2 Review.
+      expect(screen.getByTestId('sos-include-location')).not.toBeChecked();
+
       // Geolocation must NOT have been requested when the user did not opt in.
       expect(getCurrentPosition).not.toHaveBeenCalled();
 
       // The screen prepares a message for review; it must never call it sent.
-      expect(screen.getByTestId('emergency-ready')).toHaveTextContent('Review & share SOS message');
+      expect(screen.getByTestId('emergency-ready')).toHaveTextContent('Review & send SOS');
       expect(screen.getByTestId('emergency-ready')).toHaveTextContent('Not sent yet');
       expect(screen.queryByText('SOS SENT')).toBeNull();
 
@@ -462,15 +465,6 @@ describe('private area - navigation inside the area', () => {
         `sms:?body=${encodeURIComponent('Please call me right now, I am at the shop.')}`,
       );
 
-      expect(screen.getByTestId('emergency-message')).not.toHaveTextContent('+263 000 000');
-
-      await waitFor(
-        () =>
-          expect(screen.getByTestId('emergency-notice')).toHaveTextContent(
-            'Location not included.',
-          ),
-        { timeout: 5_000 },
-      );
       await waitFor(
         () =>
           expect(screen.getByTestId('emergency-last-alert')).toHaveTextContent('has not been sent'),
@@ -490,7 +484,6 @@ describe('private area - navigation inside the area', () => {
 
       press('emergency-reset');
       expect(screen.queryByTestId('emergency-ready')).toBeNull();
-      expect(screen.queryByTestId('emergency-message')).toBeNull();
       expect(screen.getByTestId('emergency-help')).toBeEnabled();
     } finally {
       Reflect.deleteProperty(navigator, 'geolocation');
@@ -505,7 +498,8 @@ describe('private area - navigation inside the area', () => {
 
     press('vault-open-emergency');
 
-    // Add a trusted contact inside the encrypted vault.
+    // Open Change/Add contact sheet to manage trusted contacts without duplicating them on the main screen.
+    press('sos-change-contact');
     press('contact-add');
     fireEvent.change(screen.getByTestId('contact-name'), { target: { value: 'Rudo' } });
     fireEvent.change(screen.getByTestId('contact-number'), { target: { value: '+263 77 123 4567' } });
@@ -514,6 +508,7 @@ describe('private area - navigation inside the area', () => {
     press('contact-submit');
 
     await waitFor(() => expect(screen.getByTestId('contact-list')).toHaveTextContent('Rudo'));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Close Trusted contacts' })[0]!);
 
     // Contact details are encrypted in localStorage — never stored in plaintext.
     const rawVault = window.localStorage.getItem(VAULT_STORAGE_KEY) ?? '';
@@ -521,6 +516,9 @@ describe('private area - navigation inside the area', () => {
     expect(rawVault).not.toContain('Rudo');
     expect(rawVault).not.toContain('123 4567');
     expect(rawVault).not.toContain('771234567');
+
+    // Primary contact is shown in compact summary and auto-selected for SOS.
+    expect(screen.getByTestId('sos-selected-recipient')).toHaveTextContent('Rudo');
 
     // Prepare SOS: defaults to the saved primary contact and populates sms:<number>?body=
     press('emergency-help');
@@ -535,6 +533,7 @@ describe('private area - navigation inside the area', () => {
     );
 
     // Switching to manual recipient immediately drops the recipient number from sms:
+    press('sos-change-contact');
     fireEvent.click(screen.getByTestId('sos-recipient-manual'));
     expect(screen.getByTestId('emergency-open-messages').getAttribute('href')).toMatch(
       /^sms:\?body=/,
@@ -549,9 +548,12 @@ describe('private area - navigation inside the area', () => {
     enterCode('482193');
     await waitFor(() => expect(areaIsOpen()).toBe(true), CRYPTO);
     press('vault-open-emergency');
-    await waitFor(() => expect(screen.getByTestId('contact-list')).toHaveTextContent('Rudo'));
+    await waitFor(() =>
+      expect(screen.getByTestId('sos-selected-recipient')).toHaveTextContent('Rudo'),
+    );
 
-    // Edit and delete with confirmation.
+    // Edit and delete with confirmation inside the contacts sheet.
+    press('sos-change-contact');
     const contactRow = screen.getByTestId('contact-list').querySelector('li');
     const contactId = (contactRow?.getAttribute('data-testid') ?? '').replace('contact-', '');
     press(`contact-edit-${contactId}`);
@@ -573,7 +575,7 @@ describe('private area - navigation inside the area', () => {
     press('vault-open-emergency');
     expect(screen.queryByTestId('sos-demo-toggle')).toBeNull();
     expect(screen.queryByTestId('sos-demo-banner')).toBeNull();
-    expect(screen.getByTestId('sos-no-contacts')).toBeVisible();
+    await waitFor(() => expect(screen.getByTestId('sos-no-contacts')).toBeVisible());
     expect(document.body.textContent ?? '').not.toContain('263776146416');
     expect(document.body.textContent ?? '').not.toContain('+263 000 000');
 
@@ -590,40 +592,30 @@ describe('private area - navigation inside the area', () => {
   }, 20_000);
 
   it('records an abandoned alert rather than forgetting it', async () => {
-    Object.defineProperty(navigator, 'geolocation', {
-      configurable: true,
-      value: {
-        // Never resolves, keeping the screen in preparing state until cancelled.
-        getCurrentPosition: () => undefined,
-      },
+    renderScreen();
+    enterCode('482193');
+    enterCode('482193');
+    await waitFor(() => expect(areaIsOpen()).toBe(true), CRYPTO);
+
+    press('vault-open-emergency');
+    press('emergency-help');
+    await waitFor(() => expect(screen.getByTestId('emergency-ready')).toBeVisible(), {
+      timeout: 8_000,
     });
-    try {
-      renderScreen();
-      enterCode('482193');
-      enterCode('482193');
-      await waitFor(() => expect(areaIsOpen()).toBe(true), CRYPTO);
 
-      press('vault-open-emergency');
-      fireEvent.click(screen.getByTestId('sos-include-location'));
-      press('emergency-help');
-      expect(screen.getByTestId('emergency-reset')).toBeVisible();
+    // Discarding in Step 2 records cancelled rather than sent.
+    press('emergency-reset');
+    expect(screen.queryByTestId('emergency-ready')).toBeNull();
+    expect(screen.getByTestId('emergency-help')).toBeEnabled();
 
-      // Reset while preparing stops it before any hand-off was attempted.
-      press('emergency-reset');
-      expect(screen.queryByTestId('emergency-ready')).toBeNull();
-      expect(screen.getByTestId('emergency-help')).toBeEnabled();
-
-      await waitFor(
-        () => expect(screen.getByTestId('emergency-notice')).toHaveTextContent('Nothing was sent.'),
-        { timeout: 5_000 },
-      );
-      expect(screen.getByTestId('emergency-last-alert')).toHaveTextContent('Cancelled');
-    } finally {
-      Reflect.deleteProperty(navigator, 'geolocation');
-    }
+    await waitFor(
+      () => expect(screen.getByTestId('emergency-notice')).toHaveTextContent('Nothing was sent.'),
+      { timeout: 5_000 },
+    );
+    expect(screen.getByTestId('emergency-last-alert')).toHaveTextContent('Cancelled');
   }, 15_000);
 
-  it('includes location when the user explicitly opts in, and degrades gracefully if permission is denied', async () => {
+  it('includes location when the user explicitly opts in during review, and degrades gracefully if permission is denied', async () => {
     renderScreen();
     enterCode('482193');
     enterCode('482193');
@@ -640,23 +632,21 @@ describe('private area - navigation inside the area', () => {
     });
     try {
       press('vault-open-emergency');
-      fireEvent.click(screen.getByTestId('sos-include-location'));
       press('emergency-help');
 
       await waitFor(() => expect(screen.getByTestId('emergency-ready')).toBeVisible(), {
         timeout: 8_000,
       });
-      expect(screen.getByTestId('emergency-message')).toHaveTextContent('My location:');
-      expect(screen.getByTestId('emergency-message')).toHaveTextContent('-17.82510, 31.04920');
-      await waitFor(
-        () =>
-          expect(screen.getByTestId('emergency-notice')).toHaveTextContent(
-            'Your position was added.',
-          ),
-        { timeout: 5_000 },
-      );
 
-      // Reset and test denied permission gracefully preparing message without coordinates.
+      fireEvent.click(screen.getByTestId('sos-include-location'));
+
+      await waitFor(() => {
+        const editor = screen.getByTestId('emergency-message-input') as HTMLTextAreaElement;
+        expect(editor.value).toContain('My location:');
+        expect(editor.value).toContain('-17.82510, 31.04920');
+      });
+
+      // Reset and test denied permission gracefully keeping message without coordinates.
       press('emergency-reset');
       Object.defineProperty(navigator, 'geolocation', {
         configurable: true,
@@ -671,9 +661,15 @@ describe('private area - navigation inside the area', () => {
       await waitFor(() => expect(screen.getByTestId('emergency-ready')).toBeVisible(), {
         timeout: 8_000,
       });
-      expect(screen.getByTestId('emergency-message')).not.toHaveTextContent('My location:');
-      expect(screen.getByTestId('emergency-notice')).toHaveTextContent(
-        'Your phone refused the request, so no position was added.',
+      fireEvent.click(screen.getByTestId('sos-include-location'));
+
+      await waitFor(() =>
+        expect(screen.getByTestId('emergency-ready')).toHaveTextContent(
+          'Your phone refused the request, so no position was added.',
+        ),
+      );
+      expect((screen.getByTestId('emergency-message-input') as HTMLTextAreaElement).value).not.toContain(
+        'My location:',
       );
     } finally {
       Reflect.deleteProperty(navigator, 'geolocation');
@@ -1169,7 +1165,7 @@ describe('private area - help centres', () => {
 });
 
 describe('private area - AI support guide', () => {
-  it('stays hidden from the public calculator, requires consent, and clears state on lock', async () => {
+  it('stays hidden from the public calculator, shows CAIMEx disclosure, and clears state on lock', async () => {
     renderScreen();
     expect(document.body.textContent ?? '').not.toMatch(/CAIMEx|Support Guide/i);
 
@@ -1178,27 +1174,29 @@ describe('private area - AI support guide', () => {
     await waitFor(() => expect(areaIsOpen()).toBe(true), CRYPTO);
 
     press('vault-open-assistant');
-    expect(screen.getByTestId('assistant-consent-card')).toBeVisible();
-    expect(screen.getByTestId('assistant-consent-accept')).toBeDisabled();
+    expect(screen.queryByTestId('assistant-provider-disclosure')).toBeNull();
+    expect(screen.queryByTestId('assistant-submit-consent')).toBeNull();
+    expect(screen.getByTestId('assistant-form')).toBeVisible();
+    expect(screen.getByTestId('assistant-submit')).toBeDisabled();
 
-    // User can jump directly to the offline Help Centres directory without consenting to AI.
+    // User can jump directly to the offline Help Centres directory.
     press('assistant-open-help');
     expect(screen.getByTestId('help-list')).toBeVisible();
 
-    // Return to Support Guide via private-area nav, accept consent, then lock.
+    // Return to Support Guide via private-area nav, type input, then lock.
     press('vault-nav-assistant');
-    fireEvent.click(screen.getByTestId('assistant-consent-checkbox'));
-    fireEvent.click(screen.getByTestId('assistant-consent-accept'));
-    expect(screen.getByTestId('assistant-form')).toBeVisible();
+    fireEvent.change(screen.getByTestId('assistant-input'), {
+      target: { value: 'Safety question' },
+    });
 
     fireEvent.click(screen.getByTestId('private-area-lock'));
     await waitFor(() => expect(areaIsOpen()).toBe(false));
     expect(document.body.textContent ?? '').not.toMatch(/CAIMEx|Support Guide/i);
 
-    // Reopening requires fresh consent because nothing was stored.
+    // Reopening starts with a clean screen because nothing was stored.
     enterCode('482193');
     await waitFor(() => expect(areaIsOpen()).toBe(true), CRYPTO);
     press('vault-open-assistant');
-    expect(screen.getByTestId('assistant-consent-card')).toBeVisible();
+    expect(screen.getByTestId('assistant-input')).toHaveValue('');
   });
 });

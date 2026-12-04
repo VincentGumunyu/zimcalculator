@@ -33,6 +33,8 @@ import {
 } from '@/features/supportAssistant';
 import {
   APPROVED_CAIMEX_MODELS,
+  DEMO_CAIMEX_MODELS,
+  evaluateDemoModel,
   evaluateModelApproval,
   type ApprovedCaimexModel,
 } from './modelPolicy';
@@ -50,6 +52,7 @@ export interface CaimexEnvConfig {
 export interface CaimexServiceDependencies {
   readonly env?: CaimexEnvConfig;
   readonly approvedModels?: readonly ApprovedCaimexModel[];
+  readonly demoModels?: readonly ApprovedCaimexModel[];
   readonly fetchImpl?: typeof fetch;
   readonly timeoutMs?: number;
   readonly centres?: readonly HelpCentre[];
@@ -105,39 +108,60 @@ export function readServerCaimexEnv(): CaimexEnvConfig {
 export function getCaimexReadiness(
   env: CaimexEnvConfig = readServerCaimexEnv(),
   approvedModels: readonly ApprovedCaimexModel[] = APPROVED_CAIMEX_MODELS,
+  demoModels: readonly ApprovedCaimexModel[] = DEMO_CAIMEX_MODELS,
 ): SupportAssistantReadinessResponse {
   const apiKeyConfigured = (env.apiKey?.trim().length ?? 0) > 0;
   const modelConfigured = (env.model?.trim().length ?? 0) > 0;
   const approval = evaluateModelApproval(env.model, approvedModels);
+  const demoModel = approval.ok ? null : evaluateDemoModel(env.model, demoModels);
 
   if (!apiKeyConfigured) {
     return {
       ready: false,
+      mode: 'unavailable',
       configured: false,
       modelConfigured,
       modelApproved: approval.ok,
+      model: null,
       reasonCode: 'not_configured',
       provider: 'caimex',
     };
   }
 
-  if (!approval.ok) {
+  if (approval.ok) {
     return {
-      ready: false,
+      ready: true,
+      mode: 'live',
       configured: true,
-      modelConfigured,
+      modelConfigured: true,
+      modelApproved: true,
+      model: approval.model.id,
+      reasonCode: 'ready',
+      provider: 'caimex',
+    };
+  }
+
+  if (demoModel !== null) {
+    return {
+      ready: true,
+      mode: 'demo_only',
+      configured: true,
+      modelConfigured: true,
       modelApproved: false,
-      reasonCode: approval.code,
+      model: demoModel.id,
+      reasonCode: 'demo_mode',
       provider: 'caimex',
     };
   }
 
   return {
-    ready: true,
+    ready: false,
+    mode: 'unavailable',
     configured: true,
-    modelConfigured: true,
-    modelApproved: true,
-    reasonCode: 'ready',
+    modelConfigured,
+    modelApproved: false,
+    model: null,
+    reasonCode: approval.code,
     provider: 'caimex',
   };
 }
@@ -179,6 +203,7 @@ export async function requestCaimexSupportReply(
 ): Promise<CaimexCallResult> {
   const env = deps.env ?? readServerCaimexEnv();
   const approvedModels = deps.approvedModels ?? APPROVED_CAIMEX_MODELS;
+  const demoModels = deps.demoModels ?? DEMO_CAIMEX_MODELS;
   const apiKey = env.apiKey?.trim() ?? '';
 
   if (apiKey.length === 0) {
@@ -192,11 +217,14 @@ export async function requestCaimexSupportReply(
   }
 
   const approval = evaluateModelApproval(env.model, approvedModels);
-  if (!approval.ok) {
+  const demoModel = approval.ok ? null : evaluateDemoModel(env.model, demoModels);
+  const selectedModel = approval.ok ? approval.model : demoModel;
+
+  if (selectedModel === null) {
     return {
       ok: false,
       status: 503,
-      code: approval.code,
+      code: approval.ok ? 'model_not_approved' : approval.code,
       error:
         'The AI support guide is unavailable until a privacy-approved CAIMEx model is pinned and verified. Use the local Help Centres directory and SOS tools instead.',
     };
@@ -232,9 +260,10 @@ export async function requestCaimexSupportReply(
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        model: approval.model.id,
+        model: selectedModel.id,
         messages: [
           { role: 'system', content: systemPrompt },
+          ...(request.history ?? []),
           { role: 'user', content: request.message },
         ],
         // Explicitly prevent CAIMEx from silently falling back to another
@@ -338,7 +367,7 @@ export async function requestCaimexSupportReply(
       disclaimer: ASSISTANT_DISCLAIMER,
       providerMeta: {
         provider: 'caimex',
-        model: approval.model.id,
+        model: selectedModel.id,
       },
     },
   };
